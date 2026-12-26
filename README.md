@@ -2,6 +2,8 @@
 
 Shows how a CBZ, CBR or PDF will look on a Kobo Libra Colour after [KCC](https://github.com/ciromattia/kcc) converts it. You change the crop, spread and colour settings, compare each page with the original, and then convert the comic to a KEPUB. The other Kobos that KCC knows are in the settings, and the preview draws [each one to scale](docs/devices.md).
 
+Tick "Real size" to see the Kobo as large as it is in your hand. The first time, you match a drawn bank card to a real one, because a browser cannot know the size of your monitor.
+
 It can open comics from a [BookOrbit](https://github.com/bookorbit/bookorbit) library and add the KEPUB to the same book, so that BookOrbit syncs it to the Kobo. See [the plan](docs/plan.md) for what comes next.
 
 ## Run it

@@ -15,6 +15,7 @@ import { Filmstrip, type Shown } from "./Filmstrip";
 import { Back } from "./icons";
 import { ConvertBar, type JobList, JobsButton, latestJob } from "./Jobs";
 import { Masthead } from "./Masthead";
+import { useRealSize } from "./RealSize";
 import { SettingsPanel } from "./SettingsPanel";
 import { Stage } from "./Stage";
 import { useStored } from "./storage";
@@ -76,6 +77,7 @@ function Desk({
   const [pinned, setPinned] = useStored<number[]>(`pinned:${owner}`, []);
   const [page, setPage] = useState(1);
   const [shown, setShown] = useState<Shown>("all");
+  const realSize = useRealSize();
   const last = comic.pages.length;
   const toCheck = latestJob(jobs, comic)?.to_check.filter((number) => number <= last) ?? [];
   const groups = { all: null, pinned: pinned.filter((pin) => pin <= last), toCheck };
@@ -140,6 +142,7 @@ function Desk({
         error={error}
         busy={busy}
         rightToLeft={settings.right_to_left}
+        pixelsPerMm={realSize.pixelsPerMm}
       />
       <Filmstrip
         comic={comic}
@@ -150,6 +153,7 @@ function Desk({
         shown={group ? shown : "all"}
         pinned={groups.pinned}
         toCheck={toCheck}
+        realSize={realSize}
         onShow={setShown}
         onSelect={setPage}
         onTogglePin={togglePin}

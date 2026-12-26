@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { type Comic, thumbnailUrl } from "./api";
 import { Back, Forward, Pin, Problem } from "./icons";
+import type { RealSize } from "./RealSize";
 
 /** Which pages the strip shows. The arrow buttons and keys step through the same pages. */
 export type Shown = "all" | "pinned" | "toCheck";
@@ -14,6 +15,7 @@ export function Filmstrip({
   shown,
   pinned,
   toCheck,
+  realSize,
   onShow,
   onSelect,
   onTogglePin,
@@ -26,6 +28,7 @@ export function Filmstrip({
   shown: Shown;
   pinned: number[];
   toCheck: number[];
+  realSize: RealSize;
   onShow: (shown: Shown) => void;
   onSelect: (page: number) => void;
   onTogglePin: () => void;
@@ -92,7 +95,23 @@ export function Filmstrip({
             Show only pages to check ({toCheck.length})
           </label>
         )}
+        <div className="real-size-switch">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={realSize.pixelsPerMm !== undefined}
+              onChange={(event) => realSize.turn(event.target.checked)}
+            />
+            Real size
+          </label>
+          {realSize.pixelsPerMm !== undefined && (
+            <button type="button" onClick={realSize.adjust}>
+              Adjust
+            </button>
+          )}
+        </div>
       </div>
+      {realSize.dialog}
       <ol ref={strip}>
         {pages.map((number) => {
           const { width, height, damaged } = comic.pages[number - 1]!;

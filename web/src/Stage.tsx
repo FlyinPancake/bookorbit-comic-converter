@@ -20,6 +20,8 @@ const GAP = 28;
 const SMALLEST = 200;
 // Below this width the page scrolls, so the stage's height does not limit anything. See style.css.
 const NARROW = "(max-width: 800px)";
+// Every Kobo is larger than a phone, so there is no real size there. See style.css.
+const PHONE = "(max-width: 600px)";
 
 interface Zoomed {
   url: string;
@@ -36,6 +38,7 @@ export function Stage({
   error,
   busy,
   rightToLeft,
+  pixelsPerMm,
 }: {
   comic: Comic;
   page: number;
@@ -44,6 +47,8 @@ export function Stage({
   error?: string;
   busy: boolean;
   rightToLeft: boolean;
+  /** Draws the Kobo at its real size instead of making it fit. */
+  pixelsPerMm?: number;
 }) {
   const stage = useRef<HTMLElement>(null);
   const [area, setArea] = useState({ width: 900, height: 600 });
@@ -73,7 +78,10 @@ export function Stage({
   ];
   const originalWidth = source.damaged ? 0.65 : source.width / source.height;
   const devices = preview?.outputs.length ?? 1;
-  const { size, stacked } = fit(area, originalWidth, deviceWidth, deviceHeight, devices);
+  const real = pixelsPerMm !== undefined && !matchMedia(PHONE).matches;
+  const { size, stacked } = real
+    ? place(area, originalWidth, deviceWidth, devices, look.screen * pixelsPerMm)
+    : fit(area, originalWidth, deviceWidth, deviceHeight, devices);
   const scale = size / look.screen;
 
   const crop = preview?.crop;
@@ -85,6 +93,7 @@ export function Stage({
       ref={stage}
       className="stage"
       style={{ "--size": `${size}px`, "--gap": `${GAP}px` } as CSSProperties}
+      data-real={real || undefined}
       aria-busy={busy}
     >
       <div className={stacked ? "sheets stacked" : "sheets"}>
@@ -166,7 +175,7 @@ export function Stage({
                   </div>
                 </Frame>
                 <figcaption>
-                  <strong>{label}</strong>
+                  <strong>{real ? `${label}, real size` : label}</strong>
                   <span>{output ? describe(output, device) : busy ? "Converting…" : ""}</span>
                 </figcaption>
               </figure>
@@ -201,6 +210,17 @@ function fit(
   if (best >= SMALLEST) return { size: Math.floor(best), stacked: stack > row };
   // Too small to judge, so let the stage scroll down instead.
   return { size: Math.floor(Math.min(alone, SMALLEST)), stacked: true };
+}
+
+/** At a given size, everything goes in one row if there is room, and scrolls if there is not. */
+function place(
+  area: { width: number },
+  original: number,
+  device: number,
+  devices: number,
+  size: number,
+) {
+  return { size, stacked: (original + device * devices) * size + GAP * devices > area.width };
 }
 
 function partLabel(output: Output, rightToLeft: boolean) {

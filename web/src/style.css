@@ -844,6 +844,13 @@ progress:indeterminate::-moz-progress-bar {
 .sheets.stacked {
   flex-direction: column;
 }
+.sheets figure {
+  flex: none;
+}
+/* The Kobo is what the real size is for, so it comes before the original if both do not fit. */
+[data-real] .stacked .devices {
+  order: -1;
+}
 .devices {
   display: flex;
   flex-wrap: wrap;
@@ -1053,6 +1060,12 @@ figcaption .icon,
 .page-bar .check {
   margin-left: 8px;
   accent-color: var(--accent);
+}
+.real-size-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
 }
 .page-bar :focus-visible {
   outline-color: var(--accent);
@@ -1365,6 +1378,22 @@ summary small {
   flex: none;
   font-weight: 400;
 }
+.real-size {
+  width: min(690px, calc(100vw - 32px));
+}
+.real-size [type="range"] {
+  width: 100%;
+  margin: 16px 0 4px;
+}
+/* Room for the card on most screens, so that the slider stays where it is. */
+.card-room {
+  min-height: 270px;
+  margin: 12px 0;
+}
+.card {
+  border: 2px solid var(--ink);
+  background: linear-gradient(var(--ink), var(--ink)) 0 18% / 100% 20% no-repeat var(--accent-pale);
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -1612,6 +1641,12 @@ p + .actions {
   }
   .stage {
     padding: 14px;
+  }
+}
+/* See Stage.tsx. */
+@media (max-width: 600px) {
+  .real-size-switch {
+    display: none;
   }
 }
 /* Fingers need larger targets than a mouse. */
