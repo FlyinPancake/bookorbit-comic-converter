@@ -7,6 +7,7 @@ import {
   outputUrl,
   type Preview,
 } from "./api";
+import { Dialog } from "./Dialog";
 
 /*
   Everything is drawn in units of the screen's height, so the original, which is as tall as the
@@ -15,7 +16,7 @@ import {
 */
 const LIBRA_BODY = { left: 0.055, right: 0.205, y: 0.066 };
 const PLAIN_BODY = { left: 0.07, right: 0.07, y: 0.08 };
-const CAPTION = 52;
+const CAPTION = 60;
 const GAP = 28;
 const SMALLEST = 200;
 // Below this width the page scrolls, so the stage's height does not limit anything. See style.css.
@@ -83,8 +84,17 @@ export function Stage({
       aria-busy={busy}
     >
       <div className={stacked ? "sheets stacked" : "sheets"}>
-        <figure style={{ width: originalWidth * size }}>
-          <div className="original" style={{ height: size }}>
+        <figure
+          style={{
+            width: originalWidth * size,
+            // In a row, the device's frame would put the two captions at different heights.
+            paddingBlock: stacked ? undefined : `${body.y * size}px 0`,
+          }}
+        >
+          <div
+            className="original"
+            style={{ height: size, marginBottom: stacked ? undefined : body.y * size }}
+          >
             {source.damaged ? (
               <p className="problem">This page is damaged, so KCC cannot convert the comic.</p>
             ) : (
@@ -216,20 +226,14 @@ function describe(output: Output, device: Device) {
 }
 
 function Zoom({ url, label, onClose }: Zoomed & { onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [width, setWidth] = useState<number>();
-
-  useLayoutEffect(() => dialog.current!.showModal(), []);
-
   return (
-    <dialog ref={dialog} className="zoom" onClose={onClose} aria-label={label}>
-      <header>
-        <strong>{label}</strong>
-        <span>One image pixel per screen pixel</span>
-        <button type="button" onClick={() => dialog.current!.close()}>
-          Close
-        </button>
-      </header>
+    <Dialog
+      title={label}
+      detail="One image pixel per screen pixel"
+      className="zoom"
+      onClose={onClose}
+    >
       <div tabIndex={0}>
         <img
           src={url}
@@ -238,6 +242,6 @@ function Zoom({ url, label, onClose }: Zoomed & { onClose: () => void }) {
           onLoad={(event) => setWidth(event.currentTarget.naturalWidth / devicePixelRatio)}
         />
       </div>
-    </dialog>
+    </Dialog>
   );
 }

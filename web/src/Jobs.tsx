@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import {
   addJob,
   cancelJob,
@@ -12,13 +12,18 @@ import {
   type LibraryComic,
   type Settings,
   uploadJob,
+  withoutExtension,
 } from "./api";
 import { ConvertSeries } from "./ConvertSeries";
+import { Dialog } from "./Dialog";
+import { Done, Problem } from "./icons";
 
 export const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
 export interface JobList {
   jobs: Job[];
+  /** The title in BookOrbit if there is one, because file names can be cryptic. */
+  nameOf: (job: Job) => string;
   convert: (comic: Comic, settings: Settings) => Promise<void>;
   convertBooks: (books: number[], addWhenDone: boolean) => Promise<void>;
   cancel: (job: Job) => Promise<void>;
@@ -27,7 +32,10 @@ export interface JobList {
 }
 
 /** The queue, newest first. It is fetched again every second while something is converting or uploading. */
-export function useJobs(onError: (message: string) => void): JobList {
+export function useJobs(
+  library: LibraryComic[] | undefined,
+  onError: (message: string) => void,
+): JobList {
   const [jobs, setJobs] = useState<Job[]>([]);
   const active = jobs.some((job) => isActive(job) || job.upload === "running");
 
@@ -55,6 +63,8 @@ export function useJobs(onError: (message: string) => void): JobList {
 
   return {
     jobs,
+    nameOf: (job) =>
+      library?.find((comic) => comic.book_id === job.book_id)?.title ?? withoutExtension(job.name),
     convert: (comic, settings) => run(addJob(comic.id, settings)),
     convertBooks: (books, addWhenDone) => run(convertBooks(books, addWhenDone)),
     cancel: (job) => run(cancelJob(job.id)),
@@ -85,23 +95,34 @@ export function ConvertBar({
     (job) => isActive(job) && sameSettings(job.settings, settings),
   );
   const outdated = latest?.status === "done" && !sameSettings(latest.settings, settings);
+  // A finished file that fits the settings needs no other conversion, so adding it comes first.
+  const finished = latest?.status === "done" && !outdated;
 
   return (
     <section className="convert" aria-label="Convert">
-      {latest && <JobStatus job={latest} list={list} />}
+      {latest && (
+        <div className="job">
+          <JobStatus job={latest} list={list} />
+          {isActive(latest) && <CancelButton job={latest} list={list} />}
+          <JobFiles job={latest} />
+        </div>
+      )}
       {outdated && <small>You changed the settings after this conversion.</small>}
-      <button
-        type="button"
-        className="primary"
-        disabled={adding || alreadyQueued || damaged > 0}
-        onClick={async () => {
-          setAdding(true);
-          await list.convert(comic, settings);
-          setAdding(false);
-        }}
-      >
-        {latest?.status === "done" ? "Convert again" : "Convert comic"}
-      </button>
+      {latest && canAdd(latest) && <AddButton job={latest} list={list} primary={finished} />}
+      {!alreadyQueued && (
+        <button
+          type="button"
+          className={finished ? undefined : "primary"}
+          disabled={adding || damaged > 0}
+          onClick={async () => {
+            setAdding(true);
+            await list.convert(comic, settings);
+            setAdding(false);
+          }}
+        >
+          {latest?.status === "done" ? "Convert again" : "Convert comic"}
+        </button>
+      )}
       <ConvertSeries comic={comic} library={library} list={list} />
       {damaged > 0 && <small>Page {damaged} is damaged, so KCC cannot convert this comic.</small>}
     </section>
@@ -126,52 +147,74 @@ export function JobsButton({ list }: { list: JobList }) {
 }
 
 function JobsDialog({ list, onClose }: { list: JobList; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => dialog.current!.showModal(), []);
+  // The queue is worked through from the oldest, and the latest result matters most.
+  const active = list.jobs.filter(isActive).reverse();
+  const ended = list.jobs.filter((job) => !isActive(job));
   return (
-    <dialog ref={dialog} className="jobs" onClose={onClose} aria-labelledby="jobs-title">
-      <header>
-        <h2 id="jobs-title">Conversions</h2>
-        <button type="button" onClick={() => dialog.current!.close()}>
-          Close
-        </button>
-      </header>
-      <p className="quiet">
-        KEPUB and EPUB are the same file with a different extension. BookOrbit sends a .kepub to
-        your Kobo as it is, and converts an .epub again first.
-      </p>
-      {list.jobs.length === 0 ? (
-        <p>There are no conversions.</p>
-      ) : (
-        <ul>
-          {list.jobs.map((job) => (
-            <li key={job.id}>
-              <strong>{job.name}</strong>
-              <JobStatus job={job} list={list} removable />
-            </li>
-          ))}
-        </ul>
+    <Dialog title="Conversions" className="jobs" onClose={onClose}>
+      {list.jobs.length === 0 && <p>There are no conversions.</p>}
+      <JobGroup title="In progress" jobs={active} list={list} />
+      <JobGroup title="Finished" jobs={ended} list={list} />
+      {ended.some((job) => job.status === "done") && (
+        <p className="note">
+          KEPUB and EPUB are the same file with a different extension. BookOrbit sends a .kepub to
+          your Kobo as it is, and converts an .epub again first.
+        </p>
       )}
-    </dialog>
+    </Dialog>
   );
 }
 
-function JobStatus({
-  job,
-  list,
-  removable = false,
-}: {
-  job: Job;
-  list: JobList;
-  removable?: boolean;
-}) {
-  const waiting = list.jobs.filter((other) => isActive(other) && other.id < job.id).length;
+function JobGroup({ title, jobs, list }: { title: string; jobs: Job[]; list: JobList }) {
+  if (jobs.length === 0) return null;
   return (
-    <div className="job" data-status={job.status}>
-      <p>{describe(job, waiting)}</p>
-      {isActive(job) && job.add_when_done && <p>It will be added to BookOrbit when it is done.</p>}
-      {job.status === "running" && job.pages > 0 && (
-        <progress value={job.pages_done} max={job.pages} aria-label={`Converting ${job.name}`} />
+    <section>
+      <h3>{title}</h3>
+      <ul>
+        {jobs.map((job) => (
+          <li key={job.id} className="job">
+            <strong>{list.nameOf(job)}</strong>
+            <JobStatus job={job} list={list} />
+            {isActive(job) ? (
+              <CancelButton job={job} list={list} />
+            ) : (
+              job.upload !== "running" && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${list.nameOf(job)}`}
+                  onClick={() => list.remove(job)}
+                >
+                  Remove
+                </button>
+              )
+            )}
+            <JobFiles job={job}>{canAdd(job) && <AddButton job={job} list={list} />}</JobFiles>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function JobStatus({ job, list }: { job: Job; list: JobList }) {
+  const waiting = list.jobs.filter((other) => isActive(other) && other.id < job.id).length;
+  const name = list.nameOf(job);
+  return (
+    <div className="job-status">
+      <p data-problem={job.status === "failed" || undefined}>
+        {job.status === "done" && <Done />}
+        {job.status === "failed" && <Problem />}
+        <span>{describe(job, waiting)}</span>
+      </p>
+      {job.status === "running" && (
+        <progress
+          value={job.pages_done || undefined}
+          max={job.pages || undefined}
+          aria-label={`Converting ${name}`}
+        />
+      )}
+      {isActive(job) && job.add_when_done && (
+        <small>It will be added to BookOrbit when it is done.</small>
       )}
       {job.upload === "running" && (
         <>
@@ -181,39 +224,68 @@ function JobStatus({
           <progress
             value={job.uploaded_bytes}
             max={job.bytes!}
-            aria-label={`Adding ${job.name} to BookOrbit`}
+            aria-label={`Adding ${name} to BookOrbit`}
           />
         </>
       )}
-      {job.upload === "failed" && <p className="failure">{job.upload_error}</p>}
-      {job.upload === "done" && <p>Added to BookOrbit</p>}
-      <div className="job-actions">
-        {job.status === "done" && job.book_id && !["running", "done"].includes(job.upload ?? "") && (
-          <button type="button" onClick={() => list.upload(job)}>
-            {job.upload === "failed" ? "Try adding again" : "Add to BookOrbit"}
-          </button>
-        )}
-        {isActive(job) && (
-          <button type="button" onClick={() => list.cancel(job)}>
-            Cancel
-          </button>
-        )}
-        {job.status === "done" && (
-          <>
-            <a className="button" href={jobFileUrl(job, "kepub")} download>
-              Download KEPUB
-            </a>
-            <a className="button" href={jobFileUrl(job, "epub")} download>
-              Download EPUB
-            </a>
-          </>
-        )}
-        {removable && !isActive(job) && job.upload !== "running" && (
-          <button type="button" aria-label={`Remove ${job.name}`} onClick={() => list.remove(job)}>
-            Remove
-          </button>
-        )}
-      </div>
+      {job.upload === "failed" && (
+        <p data-problem>
+          <Problem />
+          <span>{job.upload_error}</span>
+        </p>
+      )}
+      {job.upload === "done" && (
+        <p>
+          <Done />
+          <span>Added to BookOrbit</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+const CancelButton = ({ job, list }: { job: Job; list: JobList }) => (
+  <button
+    type="button"
+    aria-label={`Cancel ${list.nameOf(job)}`}
+    onClick={() => list.cancel(job)}
+  >
+    Cancel
+  </button>
+);
+
+const canAdd = (job: Job) =>
+  job.status === "done" && !!job.book_id && job.upload !== "running" && job.upload !== "done";
+
+const AddButton = ({
+  job,
+  list,
+  primary = false,
+}: {
+  job: Job;
+  list: JobList;
+  primary?: boolean;
+}) => (
+  <button
+    type="button"
+    className={primary ? "primary" : undefined}
+    onClick={() => list.upload(job)}
+  >
+    {job.upload === "failed" ? "Try adding again" : "Add to BookOrbit"}
+  </button>
+);
+
+function JobFiles({ job, children }: { job: Job; children?: ReactNode }) {
+  if (job.status !== "done") return null;
+  return (
+    <div className="job-files">
+      {children}
+      <a href={jobFileUrl(job, "kepub")} download>
+        Download KEPUB
+      </a>
+      <a href={jobFileUrl(job, "epub")} download>
+        Download EPUB
+      </a>
     </div>
   );
 }
@@ -232,11 +304,13 @@ function describe(job: Job, waiting: number) {
       if (job.pages_done >= job.pages) return "Building the book";
       return `Converted ${job.pages_done} of ${job.pages} pages`;
     case "done": {
-      const time = new Date(job.finished_at! * 1000).toLocaleString([], {
-        dateStyle: "medium",
-        timeStyle: "short",
-      });
-      return `Converted ${time}, ${(job.bytes! / 1024 ** 2).toFixed(1)} MB`;
+      const time = new Date(job.finished_at! * 1000);
+      const clock = time.toLocaleTimeString([], { timeStyle: "short" });
+      const day =
+        time.toDateString() === new Date().toDateString()
+          ? "today"
+          : time.toLocaleDateString([], { dateStyle: "medium" });
+      return `Converted ${day}, ${clock}, ${(job.bytes! / 1024 ** 2).toFixed(1)}\u00a0MB`;
     }
     case "failed":
       return job.error;

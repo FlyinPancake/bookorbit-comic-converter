@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { type Comic, fileSize, type LibraryComic } from "./api";
+import { Dialog } from "./Dialog";
 import { isActive, type JobList } from "./Jobs";
 
 /** Offers to convert every comic of the series that has no KEPUB or EPUB yet. */
@@ -51,11 +52,7 @@ function SeriesDialog({
   list: JobList;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [adding, setAdding] = useState(false);
-  useLayoutEffect(() => {
-    dialog.current!.showModal();
-  }, []);
 
   const convert = async (addWhenDone: boolean) => {
     setAdding(true);
@@ -68,15 +65,11 @@ function SeriesDialog({
 
   const total = comics.reduce((sum, comic) => sum + (comic.bytes ?? 0), 0);
   return (
-    <dialog ref={dialog} className="jobs" onClose={onClose} aria-labelledby="series-title">
-      <header>
-        <h2 id="series-title">
-          Convert {comics.length} {comics.length === 1 ? "comic" : "comics"}
-        </h2>
-        <button type="button" onClick={() => dialog.current!.close()}>
-          Close
-        </button>
-      </header>
+    <Dialog
+      title={`Convert ${comics.length} ${comics.length === 1 ? "comic" : "comics"}`}
+      className="jobs"
+      onClose={onClose}
+    >
       <p>
         These comics in {series} have no KEPUB or EPUB yet. They use the settings of the series,
         except for comics that have their own.
@@ -85,11 +78,11 @@ function SeriesDialog({
         {comics.map((comic) => (
           <li key={comic.book_id}>
             <span>{comic.title}</span>
-            {comic.bytes ? <span className="quiet">{fileSize(comic.bytes)}</span> : null}
+            {comic.bytes ? <small>{fileSize(comic.bytes)}</small> : null}
           </li>
         ))}
       </ul>
-      <div className="job-actions">
+      <div className="actions">
         <button
           type="button"
           className="primary"
@@ -106,7 +99,7 @@ function SeriesDialog({
           Only convert
         </button>
       </div>
-      <p className="quiet">The app downloads {fileSize(total)} from BookOrbit, one comic at a time.</p>
-    </dialog>
+      <p className="note">The app downloads {fileSize(total)} from BookOrbit, one comic at a time.</p>
+    </Dialog>
   );
 }

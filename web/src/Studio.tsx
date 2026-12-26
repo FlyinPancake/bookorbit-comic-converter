@@ -1,14 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   type Comic,
+  comicTitle,
+  coverUrl,
   type LibraryComic,
   getPreview,
   type Options,
   type Preview,
   type Settings,
+  thumbnailUrl,
 } from "./api";
+import { usePageColour } from "./colour";
 import { Filmstrip } from "./Filmstrip";
+import { Back } from "./icons";
 import { ConvertBar, type JobList, JobsButton } from "./Jobs";
+import { Masthead } from "./Masthead";
 import { SettingsPanel } from "./SettingsPanel";
 import { Stage } from "./Stage";
 import { useStored } from "./storage";
@@ -61,6 +67,8 @@ function Desk({
   onLibrary,
 }: WithDefaults & { state: SettingsState }) {
   const { settings } = state;
+  const book = library.find((other) => other.book_id === comic.book?.book_id);
+  usePageColour(book?.cover_version ? coverUrl(book) : thumbnailUrl(comic.id, 1));
   // BookOrbit rewrites a CBZ when its metadata changes, which gives the comic a new id.
   const owner = comic.book ? `book:${comic.book.book_id}` : comic.id;
   const [pinned, setPinned] = useStored<number[]>(`pinned:${owner}`, []);
@@ -96,21 +104,16 @@ function Desk({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const title =
-    comic.book?.title ??
-    (comic.series
-      ? [comic.series, comic.number && `#${comic.number}`].filter(Boolean).join(" ")
-      : comic.name);
-
   return (
     <div className="studio">
-      <header>
+      <header className="bar">
         {onLibrary && (
           <button type="button" onClick={onLibrary}>
+            <Back />
             Library
           </button>
         )}
-        <h1 title={comic.name}>{title}</h1>
+        <Masthead title={comic.name}>{comicTitle(comic)}</Masthead>
         <JobsButton list={jobs} />
         {!onLibrary && (
           <button type="button" onClick={onOpenFile}>

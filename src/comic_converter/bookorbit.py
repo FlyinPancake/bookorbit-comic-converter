@@ -99,8 +99,8 @@ class BookOrbit:
             "bytes": file["sizeBytes"] or 0,
         }
 
-    def cover(self, book_id: int) -> bytes:
-        return self._request("GET", f"/books/{book_id}/thumbnail").content
+    def cover(self, book_id: int, large: bool = False) -> bytes:
+        return self._request("GET", f"/books/{book_id}/{'cover' if large else 'thumbnail'}").content
 
     def download(self, file_id: int, target: BinaryIO, on_progress: Callable[[int], None]) -> None:
         try:

@@ -81,6 +81,8 @@ class FakeBookOrbit:
                 return self.download()
             case ["books", _book, "thumbnail"]:
                 return httpx.Response(200, content=b"a cover")
+            case ["books", _book, "cover"]:
+                return httpx.Response(200, content=b"a large cover")
             case ["books", number, "files"]:
                 return self.receive(int(number), request)
             case ["books", number]:
@@ -159,6 +161,8 @@ def test_a_comic_opened_as_a_file_first_is_linked_to_its_book(connected, cbz):
 def test_covers_are_passed_on(connected):
     response = connected.get("/api/library/1/cover", params={"v": "v1"})
     assert response.content == b"a cover" and "immutable" in response.headers["cache-control"]
+    large = connected.get("/api/library/1/cover", params={"v": "v1", "large": True})
+    assert large.content == b"a large cover"
 
 
 @pytest.mark.parametrize(

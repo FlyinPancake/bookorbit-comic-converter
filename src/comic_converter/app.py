@@ -191,9 +191,9 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
         }
 
     @app.get("/api/library/{book_id}/cover")
-    def cover(book_id: int):
+    def cover(book_id: int, large: bool = False):
         """The page adds the cover's version to the address, so a new cover is fetched again."""
-        return Response(library().cover(book_id), media_type="image/jpeg", headers=IMMUTABLE)
+        return Response(library().cover(book_id, large), media_type="image/jpeg", headers=IMMUTABLE)
 
     @app.post("/api/library/{book_id}/open")
     def open_book(book_id: int):

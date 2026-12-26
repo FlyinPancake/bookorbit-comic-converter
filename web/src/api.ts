@@ -172,8 +172,8 @@ export async function convertBooks(book_ids: number[], add_when_done: boolean) {
 export const getDownloaded = (book: number) =>
   request<{ bytes: number | null }>(`/api/library/${book}/download`);
 
-export const coverUrl = (comic: LibraryComic) =>
-  `/api/library/${comic.book_id}/cover?v=${encodeURIComponent(comic.cover_version ?? "")}`;
+export const coverUrl = (comic: LibraryComic, large = false) =>
+  `/api/library/${comic.book_id}/cover?v=${encodeURIComponent(comic.cover_version ?? "")}${large ? "&large=true" : ""}`;
 
 export const getPreview = (
   comic: string,
@@ -222,3 +222,11 @@ export const thumbnailUrl = (comic: string, page: number) =>
 
 export const outputUrl = (comic: string, preview: Preview, index: number) =>
   `/api/comics/${comic}/previews/${preview.key}/${index}`;
+
+export const comicTitle = (comic: Comic) =>
+  comic.book?.title ??
+  (comic.series
+    ? [comic.series, comic.number && `#${comic.number}`].filter(Boolean).join(" ")
+    : withoutExtension(comic.name));
+
+export const withoutExtension = (name: string) => name.replace(/\.cb[zr]$/i, "");

@@ -5,6 +5,7 @@
     "": {
       "name": "comic-converter-web",
       "dependencies": {
+        "@fontsource-variable/anybody": "6.0.0",
         "@fontsource-variable/schibsted-grotesk": "6.0.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
@@ -19,6 +20,8 @@
     },
   },
   "packages": {
+    "@fontsource-variable/anybody": ["@fontsource-variable/anybody@6.0.0", "", {}, "sha512-L1JRgIho7IvN5/SS43h8N8FLbr6YhQ9t/yAXlI9zlrkGdnQ8VO8EW8dsux3EMNJAjd/8rvGy1nvq1HOZG99G4g=="],
+
     "@fontsource-variable/schibsted-grotesk": ["@fontsource-variable/schibsted-grotesk@6.0.0", "", {}, "sha512-T95wOvhqQ7mWtPRVwMGatXC+76OEEqo3iYUDdftXa/GTsUo85ybDHL5MtzfmKxnEyFtU076nkB+ZKFWp53zYUw=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.164.0", "", {}, "sha512-1JjEcP70HexWwqyVcprAljkmeuPuX455ayiUrqnbXEt3NeN/N0+qxCkln3Gywccyd625TfmrqY3nwoLyKO6r6g=="],

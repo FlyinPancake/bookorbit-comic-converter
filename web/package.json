@@ -9,6 +9,7 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/anybody": "6.0.0",
     "@fontsource-variable/schibsted-grotesk": "6.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

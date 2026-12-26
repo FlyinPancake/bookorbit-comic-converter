@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Comic,
+  comicTitle,
   getComic,
   getLibrary,
   getOptions,
@@ -12,8 +13,10 @@ import {
 } from "./api";
 import { type JobList, JobsButton, useJobs } from "./Jobs";
 import { LibraryPage } from "./Library";
+import { Notice, NoticeContext } from "./Notice";
 import { Opening } from "./Opening";
 import { Studio } from "./Studio";
+import { transition } from "./transition";
 
 const comicInUrl = () => location.hash.slice(1);
 
@@ -28,28 +31,38 @@ export function App() {
   const [libraryError, setLibraryError] = useState("");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const jobs = useJobs(setError);
+  const jobs = useJobs(library?.comics, setError);
   const picker = useRef<HTMLInputElement>(null);
+  // Counts what was opened, so that a comic that was cancelled does not appear after all.
+  const attempt = useRef(0);
+  const notice = useMemo(() => ({ message: error, dismiss: () => setError("") }), [error]);
 
   useEffect(() => {
     getOptions().then(setOptions, (e: Error) => setError(e.message));
   }, []);
 
+  useEffect(() => {
+    document.title = comic ? `${comicTitle(comic)} | Comic converter` : "Comic converter";
+  }, [comic]);
+
   // The address holds the open comic, so that reload, back and forward work.
   useEffect(() => {
     const followUrl = async () => {
       const id = comicInUrl();
+      const mine = ++attempt.current;
       setComic(undefined);
+      setOpening(undefined);
       if (!id) return;
       setOpening({ name: "the last comic" });
       try {
         const found = await getComic(id);
-        if (comicInUrl() === id) setComic(found);
+        if (attempt.current === mine) setComic(found);
       } catch (e) {
+        if (attempt.current !== mine) return;
         setError((e as Error).message);
         goHome("replaceState");
       } finally {
-        setOpening(undefined);
+        if (attempt.current === mine) setOpening(undefined);
       }
     };
     void followUrl();
@@ -75,21 +88,42 @@ export function App() {
   }, [atHome, added, refreshLibrary]);
 
   const open = useCallback(
-    async (name: string, load: () => Promise<Comic>, fromLibrary?: LibraryComic) => {
+    async (
+      name: string,
+      load: () => Promise<Comic>,
+      fromLibrary?: LibraryComic,
+      cover?: HTMLElement,
+    ) => {
+      const mine = ++attempt.current;
       setError("");
-      setOpening({ name, comic: fromLibrary });
+      if (cover) cover.style.viewTransitionName = "opened-cover";
+      transition(() => {
+        // Only one element at a time may have the name.
+        if (cover) cover.style.viewTransitionName = "";
+        setOpening({ name, comic: fromLibrary });
+      });
       try {
         const opened = await load();
+        if (attempt.current !== mine) return;
         if (comicInUrl() !== opened.id) history.pushState(null, "", `#${opened.id}`);
-        setComic(opened);
+        transition(() => {
+          setOpening(undefined);
+          setComic(opened);
+        });
       } catch (e) {
+        if (attempt.current !== mine) return;
         setError((e as Error).message);
-      } finally {
         setOpening(undefined);
       }
     },
     [],
   );
+  // The server still finishes a download, so opening the same comic again continues with it.
+  const cancelOpening = () => {
+    attempt.current++;
+    setOpening(undefined);
+    if (!comic && comicInUrl()) goHome("replaceState");
+  };
   const openFile = (file: File | undefined) => {
     if (file && !opening) void open(file.name, () => openComic(file));
   };
@@ -97,72 +131,73 @@ export function App() {
   const pick = () => picker.current?.click();
 
   return (
-    <div
-      className="app"
-      onDragOver={(event) => {
-        event.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false);
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        setDragging(false);
-        openFile(event.dataTransfer.files[0]);
-      }}
-    >
-      <input
-        ref={picker}
-        type="file"
-        accept=".cbz,.cbr"
-        hidden
-        onChange={(event) => {
-          openFile(event.target.files?.[0]);
-          event.target.value = "";
+    <NoticeContext value={notice}>
+      <div
+        className="app"
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(true);
         }}
-      />
-      {comic && options ? (
-        <Studio
-          key={comic.id}
-          comic={comic}
-          options={options}
-          library={library?.comics ?? []}
-          jobs={jobs}
-          onError={setError}
-          onOpenFile={pick}
-          onLibrary={
-            library?.connected === false
-              ? undefined
-              : () => {
-                  goHome("pushState");
-                  setComic(undefined);
-                }
-          }
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          openFile(event.dataTransfer.files[0]);
+        }}
+      >
+        <input
+          ref={picker}
+          type="file"
+          accept=".cbz,.cbr"
+          hidden
+          onChange={(event) => {
+            openFile(event.target.files?.[0]);
+            event.target.value = "";
+          }}
         />
-      ) : comic ? null : library?.connected === false ? (
-        <Welcome jobs={jobs} onOpenFile={options && pick} />
-      ) : (
-        <LibraryPage
-          library={library}
-          error={libraryError}
-          jobs={jobs}
-          onOpen={(chosen) => void open(chosen.title, () => openBook(chosen), chosen)}
-          onOpenFile={pick}
-          onRetry={() => void refreshLibrary()}
-        />
-      )}
-      {error && (
-        <div className="notice" role="alert">
-          <p>{error}</p>
-          <button type="button" onClick={() => setError("")}>
-            Dismiss
-          </button>
+        <div inert={!!opening}>
+          {comic && options ? (
+            <Studio
+              key={comic.id}
+              comic={comic}
+              options={options}
+              library={library?.comics ?? []}
+              jobs={jobs}
+              onError={setError}
+              onOpenFile={pick}
+              onLibrary={
+                library?.connected === false
+                  ? undefined
+                  : () => {
+                      goHome("pushState");
+                      setComic(undefined);
+                    }
+              }
+            />
+          ) : comic ? null : library?.connected === false ? (
+            <Welcome jobs={jobs} onOpenFile={options && pick} />
+          ) : (
+            <LibraryPage
+              library={library}
+              error={libraryError}
+              jobs={jobs}
+              onOpen={(chosen, cover) =>
+                void open(chosen.title, () => openBook(chosen), chosen, cover)
+              }
+              onOpenFile={pick}
+              onRetry={() => void refreshLibrary()}
+            />
+          )}
         </div>
-      )}
-      {opening && <Opening name={opening.name} comic={opening.comic} />}
-      {dragging && !opening && <div className="cover">Drop the comic to open it</div>}
-    </div>
+        <Notice />
+        {opening && (
+          <Opening name={opening.name} comic={opening.comic} onCancel={cancelOpening} />
+        )}
+        {dragging && !opening && <div className="drop">Drop the comic to open it</div>}
+      </div>
+    </NoticeContext>
   );
 }
 

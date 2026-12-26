@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
-import { fileSize, getDownloaded, type LibraryComic } from "./api";
+import { coverUrl, fileSize, getDownloaded, type LibraryComic } from "./api";
+import { usePageColour } from "./colour";
+import { Cover } from "./Library";
 
 /** Covers the page while a comic opens. A comic from BookOrbit is downloaded first. */
-export function Opening({ name, comic }: { name: string; comic?: LibraryComic }) {
+export function Opening({
+  name,
+  comic,
+  onCancel,
+}: {
+  name: string;
+  comic?: LibraryComic;
+  onCancel: () => void;
+}) {
   const [downloaded, setDownloaded] = useState<number | null>(null);
   const id = comic?.book_id;
+  usePageColour(comic?.cover_version ? coverUrl(comic) : undefined);
 
   useEffect(() => {
     if (id === undefined) return;
@@ -17,18 +28,27 @@ export function Opening({ name, comic }: { name: string; comic?: LibraryComic })
   const total = comic?.bytes ?? 0;
   const downloading = downloaded !== null && downloaded < total;
   return (
-    <div className="cover">
+    <div className="opening">
       <div>
-        <p role="status">Opening {name}…</p>
-        {downloading && (
-          <>
-            <progress value={downloaded} max={total} aria-label="Download from BookOrbit" />
-            <p className="detail">
-              Downloaded {fileSize(downloaded)} of {fileSize(total)}
-            </p>
-          </>
-        )}
-        {downloaded !== null && !downloading && <p className="detail">Unpacking the pages</p>}
+        {comic && <Cover comic={comic} large />}
+        <div>
+          <p role="status">Opening {name}</p>
+          <progress
+            value={downloading ? downloaded : undefined}
+            max={downloading ? total : undefined}
+            aria-label={downloading ? "Download from BookOrbit" : `Opening ${name}`}
+          />
+          <p className="detail">
+            {downloading
+              ? `Downloaded ${fileSize(downloaded)} of ${fileSize(total)}`
+              : downloaded !== null
+                ? "Unpacking the pages"
+                : ""}
+          </p>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
       </div>
     </div>
   );

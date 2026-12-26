@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { coverUrl, fileSize, type Library, type LibraryComic } from "./api";
-import { type JobList, JobsButton } from "./Jobs";
+import { usePageColour } from "./colour";
+import { Done, Problem } from "./icons";
+import { isActive, type JobList, JobsButton } from "./Jobs";
+import { Masthead } from "./Masthead";
+
+/** More panels than this get too narrow to recognise a cover. */
+const PANELS = 4;
 
 export function LibraryPage({
   library,
@@ -13,7 +19,8 @@ export function LibraryPage({
   library: Library | undefined;
   error: string;
   jobs: JobList;
-  onOpen: (comic: LibraryComic) => void;
+  /** The cover is the element that was clicked. It moves to the next screen. */
+  onOpen: (comic: LibraryComic, cover: HTMLElement) => void;
   onOpenFile: () => void;
   onRetry: () => void;
 }) {
@@ -21,89 +28,173 @@ export function LibraryPage({
   const comics = library?.comics ?? [];
   const unconverted = comics.filter((comic) => !comic.kobo_format);
   const shown = show === "all" ? comics : unconverted;
+  // The page takes the colour of the comic that was pointed at last.
+  const [pointed, setPointed] = useState<LibraryComic>();
+  const colourful = [pointed, ...unconverted, ...comics].find((comic) => comic?.cover_version);
+  usePageColour(colourful && coverUrl(colourful));
+  const actions = (comic: LibraryComic) => ({
+    onPointerEnter: () => setPointed(comic),
+    onFocus: () => setPointed(comic),
+    onClick: (event: MouseEvent<HTMLElement>) =>
+      onOpen(comic, event.currentTarget.querySelector<HTMLElement>(".art")!),
+  });
 
   return (
-    <main className="library">
-      <header>
-        <h1>Comics in BookOrbit</h1>
+    <div className="library">
+      <header className="bar">
+        <Masthead>Comics in BookOrbit</Masthead>
         <JobsButton list={jobs} />
         <button type="button" onClick={onOpenFile}>
           Open a file
         </button>
       </header>
-      {error ? (
-        <div className="message" role="alert">
-          <p>{error}</p>
-          <button type="button" className="primary" onClick={onRetry}>
-            Try again
-          </button>
-        </div>
-      ) : !library ? (
-        <p className="message">Loading your comics…</p>
-      ) : comics.length === 0 ? (
-        <p className="message">
-          BookOrbit has no CBZ or CBR comics in a library with one folder per book.
-        </p>
-      ) : (
-        <>
-          <fieldset className="filter">
-            <legend className="hidden">Show</legend>
-            <div className="choices">
-              <label>
-                <input
-                  type="radio"
-                  name="show"
-                  checked={show === "all"}
-                  onChange={() => setShow("all")}
-                />
-                <span>All {comics.length}</span>
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="show"
-                  checked={show === "unconverted"}
-                  onChange={() => setShow("unconverted")}
-                />
-                <span>Not converted {unconverted.length}</span>
-              </label>
-            </div>
-          </fieldset>
-          {shown.length === 0 && <p className="message">Every comic has been converted.</p>}
-          <ul>
-            {shown.map((comic) => (
-              <li key={comic.book_id}>
-                <button type="button" onClick={() => onOpen(comic)}>
-                  <Cover key={comic.cover_version} comic={comic} />
-                  <strong>{comic.title}</strong>
-                  {comic.series && !startsWith(comic.title, comic.series) && (
-                    <span>{comic.series}</span>
-                  )}
-                  <span>
-                    {comic.format.toUpperCase()}
-                    {comic.bytes ? `, ${fileSize(comic.bytes)}` : ""}
-                  </span>
-                  <span className="state" data-converted={comic.kobo_format ? "" : undefined}>
-                    {comic.kobo_format
-                      ? `Has ${comic.kobo_format === "epub" ? "an EPUB" : "a KEPUB"}`
-                      : "Not converted"}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </main>
+      <main>
+        {error ? (
+          <div className="message" role="alert">
+            <p>{error}</p>
+            <button type="button" className="primary" onClick={onRetry}>
+              Try again
+            </button>
+          </div>
+        ) : !library ? (
+          <>
+            <p className="hidden" role="status">
+              Loading your comics
+            </p>
+            <ul aria-hidden="true">
+              {Array.from({ length: 8 }, (_, index) => (
+                <li key={index} className="book">
+                  <span className="art loading" />
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : comics.length === 0 ? (
+          <p className="message">
+            BookOrbit has no CBZ or CBR comics in a library with one folder per book.
+          </p>
+        ) : (
+          <>
+            {unconverted.length > 0 && (
+              <section className="splash" aria-labelledby="splash-title">
+                <h2 id="splash-title">
+                  {unconverted.length === 1
+                    ? "1 comic is not converted yet"
+                    : `${unconverted.length} comics are not converted yet`}
+                </h2>
+                <div className="panels">
+                  {unconverted.slice(0, PANELS).map((comic) => (
+                    <button
+                      key={comic.book_id}
+                      type="button"
+                      className="panel"
+                      {...actions(comic)}
+                    >
+                      <Cover key={comic.cover_version} comic={comic} large />
+                      <span className="caption">
+                        <strong>{comic.title}</strong>
+                        <span>{describe(comic, jobs) ?? file(comic)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            <fieldset className="filter">
+              <legend className="hidden">Show</legend>
+              <div className="choices">
+                <label>
+                  <input
+                    type="radio"
+                    name="show"
+                    checked={show === "all"}
+                    onChange={() => setShow("all")}
+                  />
+                  <span>All {comics.length}</span>
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="show"
+                    checked={show === "unconverted"}
+                    onChange={() => setShow("unconverted")}
+                  />
+                  <span>Not converted {unconverted.length}</span>
+                </label>
+              </div>
+            </fieldset>
+            {shown.length === 0 && <p className="message">Every comic has been converted.</p>}
+            <ul>
+              {shown.map((comic) => (
+                <li key={comic.book_id}>
+                  <button type="button" className="book" {...actions(comic)}>
+                    <Cover key={comic.cover_version} comic={comic} />
+                    <span className="state" data-done={comic.kobo_format ?? undefined}>
+                      {describe(comic, jobs) ?? "Not converted"}
+                    </span>
+                    <strong title={comic.title}>{comic.title}</strong>
+                    <span className="details">
+                      {comic.series && !startsWith(comic.title, comic.series) && (
+                        <span title={comic.series}>{comic.series}</span>
+                      )}
+                      <span>{file(comic)}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </main>
+    </div>
   );
 }
 
-function Cover({ comic }: { comic: LibraryComic }) {
+const file = (comic: LibraryComic) =>
+  comic.format.toUpperCase() + (comic.bytes ? `, ${fileSize(comic.bytes)}` : "");
+
+/** What happened to a comic so far. Its latest conversion may be further than BookOrbit knows. */
+function describe(comic: LibraryComic, { jobs }: JobList): ReactNode {
+  const job = jobs.find((candidate) => candidate.book_id === comic.book_id);
+  if (job?.status === "queued") return "Waiting to convert";
+  if (job && isActive(job)) {
+    return job.pages_done > 0 ? `Converted ${job.pages_done} of ${job.pages}` : "Converting";
+  }
+  if (job?.upload === "running") return "Adding to BookOrbit";
+  if (comic.kobo_format) {
+    return (
+      <>
+        <Done />
+        Has {comic.kobo_format === "epub" ? "an EPUB" : "a KEPUB"}
+      </>
+    );
+  }
+  if (job?.upload === "failed") return <Failed>Could not be added</Failed>;
+  if (job?.status === "failed") return <Failed>Conversion failed</Failed>;
+  if (job?.status === "done" && job.upload !== "done") return "Converted, not added yet";
+  return null;
+}
+
+const Failed = ({ children }: { children: string }) => (
+  <>
+    <Problem />
+    {children}
+  </>
+);
+
+export function Cover({ comic, large }: { comic: LibraryComic; large?: boolean }) {
   const [missing, setMissing] = useState(comic.cover_version === null);
   return (
-    <span className="book-cover">
-      {!missing && (
-        <img src={coverUrl(comic)} alt="" loading="lazy" onError={() => setMissing(true)} />
+    <span
+      className="art"
+      // The small cover is there at once, and shows until the large one has loaded.
+      style={large && !missing ? { backgroundImage: `url("${coverUrl(comic)}")` } : undefined}
+    >
+      {missing ? (
+        // A large cover has the title next to it already.
+        !large && <span aria-hidden="true">{comic.title}</span>
+      ) : (
+        <img src={coverUrl(comic, large)} alt="" loading="lazy" onError={() => setMissing(true)} />
       )}
     </span>
   );

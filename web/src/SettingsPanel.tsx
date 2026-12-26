@@ -1,6 +1,10 @@
-import { type ReactNode, useId } from "react";
+import { type CSSProperties, type ReactNode, useId } from "react";
 import type { Device, Settings } from "./api";
+import { Forward } from "./icons";
 import type { SettingsState } from "./useSettings";
+
+/** The settings that are out of sight until "More settings" is opened. */
+const HIDDEN = ["size", "contrast", "background", "jpeg_quality", "device"] as const;
 
 type Change = (change: Partial<Settings>) => void;
 
@@ -21,129 +25,148 @@ export function SettingsPanel({
   onChange: Change;
   children: ReactNode;
 }) {
-  const changed = (Object.keys(defaults) as (keyof Settings)[]).some(
-    (key) => settings[key] !== defaults[key],
-  );
+  const isChanged = (key: keyof Settings) => settings[key] !== defaults[key];
+  const changed = (Object.keys(defaults) as (keyof Settings)[]).some(isChanged);
+  const hidden = HIDDEN.filter(isChanged).length;
   return (
     <aside className="settings" aria-label="Conversion settings">
       <div className="controls">
-      {series && (
-        <Choice
-          label="Save these settings for"
-          value={series.scope}
-          options={{ series: "Whole series", book: "Only this comic" }}
-          onChange={series.setScope}
-          hint={series.name}
-        />
-      )}
-      <Choice
-        label="Reading direction"
-        value={settings.right_to_left ? "rtl" : "ltr"}
-        options={{ ltr: "Left to right", rtl: "Right to left" }}
-        onChange={(value) => onChange({ right_to_left: value === "rtl" })}
-      />
-      <Choice
-        label="Double-page spreads"
-        value={settings.spreads}
-        options={{ split: "Split", rotate: "Rotate", both: "Both" }}
-        onChange={(spreads) => onChange({ spreads })}
-        hint={rotatedAnyway && "This page is too wide to split, so KCC rotates it."}
-      />
-      <Choice
-        label="Crop"
-        value={settings.crop}
-        options={{
-          off: "Off",
-          margins: "Margins",
-          margins_and_numbers: "Margins and numbers",
-        }}
-        onChange={(crop) => onChange({ crop })}
-        hint="KCC removes at most a tenth of the page from each side."
-      />
-      <Slider
-        label="Crop strength"
-        value={settings.crop_strength}
-        min={0}
-        max={3}
-        step={0.1}
-        disabled={settings.crop === "off"}
-        onChange={(crop_strength) => onChange({ crop_strength })}
-        hint="Raise it if dirty or grey margins stay on the page."
-      />
-      <Choice
-        label="Colour"
-        value={settings.colour ? "colour" : "grey"}
-        options={{ colour: "Keep colour", grey: "Greyscale" }}
-        onChange={(value) => onChange({ colour: value === "colour" })}
-      />
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={settings.reduce_rainbow}
-          onChange={(event) => onChange({ reduce_rainbow: event.target.checked })}
-        />
-        <span>
-          Reduce rainbow patterns
-          <small>Softens fine dots that show false colours on colour e-ink.</small>
-        </span>
-      </label>
-      <Slider
-        label="Gamma"
-        value={settings.gamma}
-        min={0.4}
-        max={2.4}
-        step={0.1}
-        onChange={(gamma) => onChange({ gamma })}
-        hint="Higher is darker."
-      />
+        <section>
+          <header>
+            <h2>Settings</h2>
+            <button type="button" disabled={!changed} onClick={() => onChange(defaults)}>
+              Reset settings
+            </button>
+          </header>
+          {series && (
+            <Choice
+              label="Save these settings for"
+              value={series.scope}
+              options={{ series: "Whole series", book: "Only this comic" }}
+              onChange={series.setScope}
+              hint={series.name}
+            />
+          )}
+        </section>
 
-      <details>
-        <summary>More settings</summary>
-        <Choice
-          label="Small pages"
-          value={settings.size}
-          options={{ shrink: "Keep size", enlarge: "Enlarge", stretch: "Stretch" }}
-          onChange={(size) => onChange({ size })}
-          hint="Stretch also distorts large pages to fill the screen."
-        />
-        <Choice
-          label="Contrast boost"
-          value={settings.contrast}
-          options={{ off: "Off", greyscale: "Greyscale pages", all: "All pages" }}
-          onChange={(contrast) => onChange({ contrast })}
-        />
-        <Choice
-          label="Page background"
-          value={settings.background}
-          options={{ auto: "Automatic", white: "White", black: "Black" }}
-          onChange={(background) => onChange({ background })}
-        />
-        <Slider
-          label="JPEG quality"
-          value={settings.jpeg_quality}
-          min={40}
-          max={95}
-          step={5}
-          onChange={(jpeg_quality) => onChange({ jpeg_quality })}
-        />
-        <label className="field">
-          <span>Device</span>
-          <select
-            value={settings.device}
-            onChange={(event) => onChange({ device: event.target.value })}
-          >
-            {devices.map((device) => (
-              <option key={device.id} value={device.id}>
-                {device.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </details>
+        <section>
+          <Choice
+            label="Reading direction"
+            value={settings.right_to_left ? "rtl" : "ltr"}
+            options={{ ltr: "Left to right", rtl: "Right to left" }}
+            onChange={(value) => onChange({ right_to_left: value === "rtl" })}
+          />
+          <Choice
+            label="Double-page spreads"
+            value={settings.spreads}
+            options={{ split: "Split", rotate: "Rotate", both: "Both" }}
+            onChange={(spreads) => onChange({ spreads })}
+            hint={rotatedAnyway && "This page is too wide to split, so KCC rotates it."}
+          />
+          <Choice
+            label="Crop"
+            value={settings.crop}
+            options={{
+              off: "Off",
+              margins: "Margins",
+              margins_and_numbers: "Margins and numbers",
+            }}
+            onChange={(crop) => onChange({ crop })}
+            hint="KCC removes at most a tenth of the page from each side."
+          />
+          <Slider
+            label="Crop strength"
+            value={settings.crop_strength}
+            min={0}
+            max={3}
+            step={0.1}
+            disabled={settings.crop === "off"}
+            onChange={(crop_strength) => onChange({ crop_strength })}
+            hint="Raise it if dirty or grey margins stay on the page."
+          />
+        </section>
 
-      <button type="button" disabled={!changed} onClick={() => onChange(defaults)}>
-        Reset settings
-      </button>
+        <section>
+          <Choice
+            label="Colour"
+            value={settings.colour ? "colour" : "grey"}
+            options={{ colour: "Keep colour", grey: "Greyscale" }}
+            onChange={(value) => onChange({ colour: value === "colour" })}
+          />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={settings.reduce_rainbow}
+              onChange={(event) => onChange({ reduce_rainbow: event.target.checked })}
+            />
+            <span>
+              Reduce rainbow patterns
+              <small>
+                Softens fine dots that show false colours on colour{" "}
+                <span className="unbroken">e-ink</span>.
+              </small>
+            </span>
+          </label>
+          <Slider
+            label="Gamma"
+            value={settings.gamma}
+            min={0.4}
+            max={2.4}
+            step={0.1}
+            onChange={(gamma) => onChange({ gamma })}
+            hint="Higher is darker."
+          />
+        </section>
+
+        <details>
+          <summary>
+            <Forward />
+            More settings
+            {hidden > 0 && <small>{hidden} changed</small>}
+          </summary>
+          <div className="more">
+            <Choice
+              label="Small pages"
+              value={settings.size}
+              options={{ shrink: "Keep size", enlarge: "Enlarge", stretch: "Stretch" }}
+              onChange={(size) => onChange({ size })}
+              hint="Stretch also distorts large pages to fill the screen."
+            />
+            <Choice
+              label="Contrast boost"
+              value={settings.contrast}
+              options={{ off: "Off", greyscale: "Greyscale pages", all: "All pages" }}
+              onChange={(contrast) => onChange({ contrast })}
+            />
+            <Choice
+              label="Page background"
+              value={settings.background}
+              options={{ auto: "Automatic", white: "White", black: "Black" }}
+              onChange={(background) => onChange({ background })}
+            />
+            <Slider
+              label="JPEG quality"
+              value={settings.jpeg_quality}
+              min={40}
+              max={95}
+              step={5}
+              onChange={(jpeg_quality) => onChange({ jpeg_quality })}
+            />
+            <label className="field">
+              <span>Device</span>
+              <select
+                value={settings.device}
+                onChange={(event) => onChange({ device: event.target.value })}
+              >
+                {devices.map((device) => (
+                  <option key={device.id} value={device.id}>
+                    {device.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </details>
       </div>
       {children}
     </aside>
@@ -209,6 +232,7 @@ function Slider({
       <input
         type="range"
         value={value}
+        style={{ "--filled": (value - range.min) / (range.max - range.min) } as CSSProperties}
         onChange={(event) => onChange(event.target.valueAsNumber)}
         {...range}
       />

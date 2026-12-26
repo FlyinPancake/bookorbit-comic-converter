@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type Comic, thumbnailUrl } from "./api";
+import { Back, Forward, Pin } from "./icons";
 
 export function Filmstrip({
   comic,
@@ -36,7 +37,7 @@ export function Filmstrip({
           aria-label="Previous page"
           title="Previous page (left arrow key)"
         >
-          ‹
+          <Back />
         </button>
         <span className="position">
           Page {page} of {comic.pages.length}
@@ -48,9 +49,15 @@ export function Filmstrip({
           aria-label="Next page"
           title="Next page (right arrow key)"
         >
-          ›
+          <Forward />
         </button>
-        <button type="button" onClick={onTogglePin} aria-pressed={isPinned} title="P key">
+        <button
+          type="button"
+          data-pinned={isPinned || undefined}
+          onClick={onTogglePin}
+          title="P key"
+        >
+          <Pin />
           {isPinned ? "Unpin page" : "Pin page"}
         </button>
         {pinned.length > 0 && (
