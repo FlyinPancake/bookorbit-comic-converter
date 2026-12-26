@@ -165,3 +165,7 @@ def test_prune_keeps_the_most_recent_folders(tmp_path):
         os.utime(tmp_path / name, (1000 - age, 1000 - age))
     _prune(tmp_path, 2)
     assert sorted(p.name for p in tmp_path.iterdir()) == [".new-unfinished", "middle", "new"]
+
+
+def test_health(client):
+    assert client.get("/api/health").json() == {"status": "ok"}

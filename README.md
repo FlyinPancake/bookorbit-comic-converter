@@ -26,6 +26,19 @@ The app has no login, so do not expose it without one in front.
 | `CONVERT_WORKERS` | 8, or the CPU count if lower | Processes KCC uses for the comic it is converting |
 | `PREVIEW_WORKERS` | 4, or the CPU count if lower | Pages converted at the same time |
 
+## Run it in a container
+
+```sh
+docker build -t comic-converter .
+docker run --rm -p 127.0.0.1:8000:8000 -v comic-converter:/data comic-converter
+```
+
+The image runs as user 65532 and writes only to `/data` and `/tmp`, so the rest of the filesystem can be read-only. If you mount a folder on `/data`, that user must own it. `/api/health` answers without a login or BookOrbit, for monitoring.
+
+With `CONVERT_WORKERS=4` and `PREVIEW_WORKERS=2`, a memory limit of 2 GB is enough for a 2 GB comic.
+
+Pushing a tag such as `v0.1.0` publishes the image to `ghcr.io`.
+
 ## Connect it to BookOrbit
 
 Without these settings, the app only opens files from your computer.

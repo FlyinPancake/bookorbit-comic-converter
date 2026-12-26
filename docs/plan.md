@@ -120,7 +120,9 @@ Done when: volume 2 converts with the settings chosen for volume 1.
 
 ### 5. Deployment
 
-Build the image, add the homelab stack, and set the cache and job limits.
+The image is built. The homelab stack runs it with 4 conversion processes, 2 preview processes and 2 GB of memory. The stack is in the `homelab-iac` repository, behind the Authentik login.
+
+Done when: a comic goes from BookOrbit to the Kobo through the deployed app.
 
 ## Risks
 

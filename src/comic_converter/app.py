@@ -118,6 +118,11 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
         detail = "The converter stopped unexpectedly, possibly out of memory. Try again."
         return JSONResponse({"detail": detail}, 503)
 
+    @app.get("/api/health")
+    def health():
+        """Does not use the preview processes, so it also answers while they are busy."""
+        return {"status": "ok"}
+
     @app.get("/api/options")
     def options():
         return {
