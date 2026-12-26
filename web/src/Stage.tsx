@@ -8,26 +8,24 @@ import {
   type Preview,
 } from "./api";
 import { Dialog } from "./Dialog";
+import { Frame, measure } from "./Frame";
 import { Problem } from "./icons";
 
 /*
   Everything is drawn in units of the screen's height, so the original, which is as tall as the
-  screen, and each device stay in proportion. The Libra has a wide edge with the page buttons.
-  Its sizes come from Kobo's published 144.6 × 161 mm body and 7 inch screen.
+  screen, and each device stay in proportion.
 */
-const LIBRA_BODY = { left: 0.055, right: 0.205, y: 0.066 };
-const PLAIN_BODY = { left: 0.07, right: 0.07, y: 0.08 };
 const CAPTION = 60;
 const GAP = 28;
 const SMALLEST = 200;
 // Below this width the page scrolls, so the stage's height does not limit anything. See style.css.
 const NARROW = "(max-width: 800px)";
 
-const isLibra = (device: Device) => device.id === "KoL" || device.id === "KoLC";
-
 interface Zoomed {
   url: string;
   label: string;
+  /** Shows it as a screen without colours does. */
+  grey?: boolean;
 }
 
 export function Stage({
@@ -67,12 +65,16 @@ export function Stage({
   }, []);
 
   const source = comic.pages[page - 1]!;
-  const body = isLibra(device) ? LIBRA_BODY : PLAIN_BODY;
-  const deviceWidth = device.width / device.height + body.left + body.right;
-  const deviceHeight = 1 + 2 * body.y;
+  const measured = measure(device);
+  const { look, bottom } = measured;
+  const [deviceWidth, deviceHeight] = look.body.map((length) => length / look.screen) as [
+    number,
+    number,
+  ];
   const originalWidth = source.damaged ? 0.65 : source.width / source.height;
   const devices = preview?.outputs.length ?? 1;
   const { size, stacked } = fit(area, originalWidth, deviceWidth, deviceHeight, devices);
+  const scale = size / look.screen;
 
   const crop = preview?.crop;
   const cut = preview && new Intl.ListFormat("en").format(preview.cut);
@@ -90,12 +92,12 @@ export function Stage({
           style={{
             width: originalWidth * size,
             // In a row, the device's frame would put the two captions at different heights.
-            paddingBlock: stacked ? undefined : `${body.y * size}px 0`,
+            paddingBlock: stacked ? undefined : `${look.top * scale}px 0`,
           }}
         >
           <div
             className="original"
-            style={{ height: size, marginBottom: stacked ? undefined : body.y * size }}
+            style={{ height: size, marginBottom: stacked ? undefined : bottom * scale }}
           >
             {source.damaged ? (
               <p className="problem">This page is damaged, so KCC cannot convert the comic.</p>
@@ -143,37 +145,26 @@ export function Stage({
             const label = output ? partLabel(output, rightToLeft) : "On your Kobo";
             return (
               <figure key={index} style={{ width: deviceWidth * size }}>
-                <div
-                  className="device"
-                  style={{
-                    height: deviceHeight * size,
-                    padding: `${body.y * size}px ${body.right * size}px ${body.y * size}px ${body.left * size}px`,
-                  }}
-                >
+                <Frame measured={measured} scale={scale}>
                   <div
                     className="screen"
                     data-stale={busy || undefined}
                     data-black={output?.black_background || undefined}
+                    data-grey={!look.colour || undefined}
                   >
                     {output && url && (
                       <button
                         type="button"
                         className="enlarge"
                         aria-label={`Enlarge converted page: ${label}`}
-                        onClick={() => setZoomed({ url, label })}
+                        onClick={() => setZoomed({ url, label, grey: !look.colour })}
                       >
                         <img src={url} alt={`Converted page ${page}, ${label}`} />
                       </button>
                     )}
                     {error && !source.damaged && <p className="problem">{error}</p>}
                   </div>
-                  {isLibra(device) && (
-                    <div className="page-buttons" style={{ width: body.right * size }}>
-                      <span />
-                      <span />
-                    </div>
-                  )}
-                </div>
+                </Frame>
                 <figcaption>
                   <strong>{label}</strong>
                   <span>{output ? describe(output, device) : busy ? "Converting…" : ""}</span>
@@ -233,7 +224,7 @@ function describe(output: Output, device: Device) {
   return `Fills ${Math.round(filled * 100)}% of the screen\n${size}`;
 }
 
-function Zoom({ url, label, onClose }: Zoomed & { onClose: () => void }) {
+function Zoom({ url, label, grey, onClose }: Zoomed & { onClose: () => void }) {
   const [width, setWidth] = useState<number>();
   return (
     <Dialog
@@ -242,7 +233,7 @@ function Zoom({ url, label, onClose }: Zoomed & { onClose: () => void }) {
       className="zoom"
       onClose={onClose}
     >
-      <div tabIndex={0}>
+      <div tabIndex={0} data-grey={grey || undefined}>
         <img
           src={url}
           alt={label}

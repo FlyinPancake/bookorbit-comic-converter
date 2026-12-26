@@ -917,12 +917,77 @@ figcaption .icon,
   outline: 2px solid var(--crop);
 }
 .device {
+  --shell: #1d1e20;
   position: relative;
-  border-radius: calc(var(--size) * 0.045);
-  background: linear-gradient(135deg, #37383d, #1b1c1f 45%, #131316);
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--shell), white 14%),
+    var(--shell) 45%,
+    color-mix(in oklab, var(--shell), black 25%)
+  );
   box-shadow:
-    inset 0 0 0 1.5px #4a4b51,
+    inset 0 0 0 1.5px color-mix(in oklab, var(--shell), white 22%),
     0 18px 34px -12px rgb(17 17 20 / 0.55);
+}
+.device[data-shell="navy"] {
+  --shell: #1b1e27;
+}
+.device[data-shell="charcoal"] {
+  --shell: #343537;
+}
+/* One sheet of glass, with the reflection of a window across it. */
+.device[data-flat] {
+  background: linear-gradient(118deg, #2b2c30 18%, #17181b 18.3%, #0e0f11 70%);
+}
+.device > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.grip {
+  fill: var(--shell);
+  stroke: color-mix(in oklab, var(--shell), white 16%);
+  stroke-width: 0.4;
+}
+.slope path {
+  fill: color-mix(in oklab, var(--shell), black 55%);
+}
+.slope [data-side="left"] {
+  fill: color-mix(in oklab, var(--shell), black 40%);
+}
+.slope [data-side="right"] {
+  fill: color-mix(in oklab, var(--shell), white 12%);
+}
+.slope [data-side="bottom"] {
+  fill: color-mix(in oklab, var(--shell), white 24%);
+}
+.page-button {
+  fill: color-mix(in oklab, var(--shell), white 5%);
+  stroke: color-mix(in oklab, var(--shell), white 28%);
+  stroke-width: 0.45;
+  filter: drop-shadow(0 0.5px 0.6px rgb(0 0 0 / 0.8));
+}
+.home {
+  fill: #b9bbc0;
+  stroke: #6d6f75;
+  stroke-width: 0.4;
+}
+.logo {
+  fill: #85878d;
+  font-size: 8px;
+  font-weight: 500;
+}
+.logo path {
+  fill: none;
+  stroke: #85878d;
+  stroke-width: 0.5;
+}
+.logo[data-pressed] {
+  fill: color-mix(in oklab, var(--shell), black 50%);
+}
+.logo[data-pressed] path {
+  stroke: color-mix(in oklab, var(--shell), black 50%);
 }
 .screen {
   position: relative;
@@ -936,24 +1001,12 @@ figcaption .icon,
 .screen img {
   transition: opacity 0.12s;
 }
+/* Most Kobos have no colours, even if the file does. */
+[data-grey] img {
+  filter: grayscale(1);
+}
 .screen[data-stale] img {
   opacity: 0.45;
-}
-.page-buttons {
-  position: absolute;
-  inset: 0 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3%;
-}
-.page-buttons span {
-  width: 20%;
-  height: 15%;
-  border-radius: 99px;
-  background: linear-gradient(90deg, #2a2b2f, #45464c);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
 }
 .problem {
   padding: 16px;
