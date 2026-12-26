@@ -3,20 +3,24 @@ import {
   addJob,
   cancelJob,
   type Comic,
+  convertBooks,
   fileSize,
   getJobs,
   type Job,
   jobFileUrl,
   removeJob,
+  type LibraryComic,
   type Settings,
   uploadJob,
 } from "./api";
+import { ConvertSeries } from "./ConvertSeries";
 
-const isActive = (job: Job) => job.status === "queued" || job.status === "running";
+export const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
 export interface JobList {
   jobs: Job[];
   convert: (comic: Comic, settings: Settings) => Promise<void>;
+  convertBooks: (books: number[], addWhenDone: boolean) => Promise<void>;
   cancel: (job: Job) => Promise<void>;
   remove: (job: Job) => Promise<void>;
   upload: (job: Job) => Promise<void>;
@@ -52,6 +56,7 @@ export function useJobs(onError: (message: string) => void): JobList {
   return {
     jobs,
     convert: (comic, settings) => run(addJob(comic.id, settings)),
+    convertBooks: (books, addWhenDone) => run(convertBooks(books, addWhenDone)),
     cancel: (job) => run(cancelJob(job.id)),
     remove: (job) => run(removeJob(job.id)),
     upload: (job) => run(uploadJob(job.id)),
@@ -61,17 +66,23 @@ export function useJobs(onError: (message: string) => void): JobList {
 export function ConvertBar({
   comic,
   settings,
+  library,
   list,
 }: {
   comic: Comic;
   settings: Settings;
+  library: LibraryComic[];
   list: JobList;
 }) {
   const [adding, setAdding] = useState(false);
-  const latest = list.jobs.find((job) => job.comic_id === comic.id);
+  const jobs = list.jobs.filter(
+    (job) =>
+      job.comic_id === comic.id || (comic.book && job.book_id === comic.book.book_id),
+  );
+  const latest = jobs[0];
   const damaged = comic.pages.findIndex((page) => page.damaged) + 1;
-  const alreadyQueued = list.jobs.some(
-    (job) => isActive(job) && job.comic_id === comic.id && sameSettings(job.settings, settings),
+  const alreadyQueued = jobs.some(
+    (job) => isActive(job) && sameSettings(job.settings, settings),
   );
   const outdated = latest?.status === "done" && !sameSettings(latest.settings, settings);
 
@@ -91,6 +102,7 @@ export function ConvertBar({
       >
         {latest?.status === "done" ? "Convert again" : "Convert comic"}
       </button>
+      <ConvertSeries comic={comic} library={library} list={list} />
       {damaged > 0 && <small>Page {damaged} is damaged, so KCC cannot convert this comic.</small>}
     </section>
   );
@@ -157,7 +169,8 @@ function JobStatus({
   return (
     <div className="job" data-status={job.status}>
       <p>{describe(job, waiting)}</p>
-      {job.status === "running" && (
+      {isActive(job) && job.add_when_done && <p>It will be added to BookOrbit when it is done.</p>}
+      {job.status === "running" && job.pages > 0 && (
         <progress value={job.pages_done} max={job.pages} aria-label={`Converting ${job.name}`} />
       )}
       {job.upload === "running" && (
@@ -210,6 +223,11 @@ function describe(job: Job, waiting: number) {
     case "queued":
       return waiting === 1 ? "Waiting for 1 other comic" : `Waiting for ${waiting} other comics`;
     case "running":
+      if (job.pages === 0) {
+        return job.downloaded_bytes
+          ? `Downloading from BookOrbit, ${fileSize(job.downloaded_bytes)}`
+          : "Getting the comic from BookOrbit";
+      }
       if (job.pages_done === 0) return "Unpacking";
       if (job.pages_done >= job.pages) return "Building the book";
       return `Converted ${job.pages_done} of ${job.pages} pages`;

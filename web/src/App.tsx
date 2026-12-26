@@ -67,10 +67,12 @@ export function App() {
   }, []);
 
   // Coming back from a comic also checks for changes in BookOrbit.
+  // So does each file that was added, because its comic then has a KEPUB.
   const atHome = !comic;
+  const added = jobs.jobs.filter((job) => job.upload === "done").length;
   useEffect(() => {
-    if (atHome) void refreshLibrary();
-  }, [atHome, refreshLibrary]);
+    if (atHome || added) void refreshLibrary();
+  }, [atHome, added, refreshLibrary]);
 
   const open = useCallback(
     async (name: string, load: () => Promise<Comic>, fromLibrary?: LibraryComic) => {
@@ -125,7 +127,9 @@ export function App() {
           key={comic.id}
           comic={comic}
           options={options}
+          library={library?.comics ?? []}
           jobs={jobs}
+          onError={setError}
           onOpenFile={pick}
           onLibrary={
             library?.connected === false

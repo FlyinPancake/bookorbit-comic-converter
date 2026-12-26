@@ -1,5 +1,5 @@
-"""The conversion queue. One comic converts at a time. A finished file can then be downloaded, or
-added to the BookOrbit book that the comic came from.
+"""The conversion queue. One comic converts at a time. A comic that is not open is downloaded from
+BookOrbit first. A finished file can be downloaded, or added to the book that the comic came from.
 
 DATA_DIR/converter.db       the jobs
 DATA_DIR/jobs/<id>/
@@ -20,11 +20,19 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from .bookorbit import BookOrbit, BookOrbitError
 from .settings import ConversionSettings
-from .store import NotFound
+from .store import (
+    ComicStore,
+    NotAComic,
+    NotEnoughSpace,
+    NotFound,
+    check_signature,
+    check_space,
+)
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +55,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   book_id INTEGER,
   upload TEXT CHECK (upload IN ('running', 'done', 'failed')),
   upload_error TEXT,
-  upload_file_id INTEGER
+  upload_file_id INTEGER,
+  add_when_done INTEGER NOT NULL DEFAULT 0
 )
 """
 # Added after the first version of the table.
@@ -56,6 +65,7 @@ NEW_COLUMNS = {
     "upload": "TEXT CHECK (upload IN ('running', 'done', 'failed'))",
     "upload_error": "TEXT",
     "upload_file_id": "INTEGER",
+    "add_when_done": "INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -81,7 +91,13 @@ class _Upload(io.BufferedReader):
 
 
 class JobQueue:
-    def __init__(self, data_dir: Path, processes: int, bookorbit: BookOrbit | None = None):
+    def __init__(
+        self,
+        data_dir: Path,
+        processes: int,
+        store: ComicStore,
+        bookorbit: BookOrbit | None = None,
+    ):
         self.root = data_dir.resolve() / "jobs"
         self.root.mkdir(parents=True, exist_ok=True)
         self._processes = processes
@@ -90,6 +106,8 @@ class JobQueue:
         self._closing = False
         self._process: subprocess.Popen | None = None
         self._pages_done = 0
+        self._downloaded = 0
+        self._store = store
         self._bookorbit = bookorbit
         self._upload_turn = threading.Lock()
         self._uploaded: dict[int, int] = {}
@@ -126,13 +144,9 @@ class JobQueue:
             return [self._describe(row) for row in rows]
 
     def add(self, comic: dict, source: Path, settings: ConversionSettings) -> dict:
-        damaged = [i for i, page in enumerate(comic["pages"], 1) if page["damaged"]]
-        if damaged:
-            raise JobConflict(f"Page {damaged[0]} is damaged, so KCC cannot convert this comic.")
-        # KCC names the book from ComicInfo.xml if it can. Otherwise it would use our file name.
+        _refuse_damaged(comic)
         book = comic.get("book")
         name = book["name"] if book else comic["name"]
-        title = "" if comic["series"] else Path(name).stem
         with self._changed:
             job_id = self._db.execute(
                 "INSERT INTO jobs"
@@ -141,7 +155,7 @@ class JobQueue:
                 (
                     comic["id"],
                     name,
-                    title,
+                    _title(comic, name),
                     settings.model_dump_json(),
                     len(comic["pages"]),
                     time.time(),
@@ -160,6 +174,34 @@ class JobQueue:
                 raise
             self._changed.notify_all()
             return self._describe(self._row(job_id))
+
+    def add_books(
+        self, books: list[tuple[dict, ConversionSettings | None]], add_when_done: bool
+    ) -> list[dict]:
+        """Queues comics that are not open. Each one is downloaded when its turn comes."""
+        added = []
+        with self._changed:
+            query = "SELECT book_id FROM jobs WHERE status IN ('queued', 'running')"
+            active = {row["book_id"] for row in self._db.execute(query)}
+            for book, settings in books:
+                if book["book_id"] in active:
+                    continue
+                if settings:
+                    settings_json = settings.model_dump_json()
+                else:
+                    # The comic itself says which way it reads, but only once it is here.
+                    settings_json = ConversionSettings().model_dump_json(exclude={"right_to_left"})
+                # Having no pages marks a job that still has to download its comic.
+                job_id = self._db.execute(
+                    "INSERT INTO jobs"
+                    " (comic_id, name, title, settings, pages, status, created_at, book_id,"
+                    " add_when_done)"
+                    " VALUES ('', ?, '', ?, 0, 'queued', ?, ?, ?)",
+                    (book["title"], settings_json, time.time(), book["book_id"], add_when_done),
+                ).lastrowid
+                added.append(self._describe(self._row(job_id)))
+            self._changed.notify_all()
+        return added
 
     def cancel(self, job_id: int) -> dict:
         with self._changed:
@@ -252,6 +294,8 @@ class JobQueue:
         del job["title"]
         job["settings"] = json.loads(job["settings"])
         job["pages_done"] = self._pages_done if job["status"] == "running" else 0
+        job["downloaded_bytes"] = self._downloaded if job["status"] == "running" else 0
+        job["add_when_done"] = bool(job["add_when_done"])
         job["uploaded_bytes"] = self._uploaded.get(job["id"], 0)
         return job
 
@@ -270,23 +314,78 @@ class JobQueue:
                     self._changed.wait()
                 if self._closing:
                     return
-                self._pages_done = 0
+                self._pages_done = self._downloaded = 0
                 self._db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job["id"],))
             try:
+                if not job["pages"]:
+                    job = self._fetch(job)
                 error, size = self._convert(job)
-            except Exception:
-                log.exception("Conversion %s failed", job["id"])
-                error, size = "The conversion could not be started. The log has details.", None
+            except Exception as problem:
+                error, size = _explain(problem, job["id"]), None
             with self._changed:
                 if self._closing:
                     return
                 self._finish(job["id"], "failed" if error else "done", error, size)
                 self._clean(job["id"])
+                query = "SELECT add_when_done FROM jobs WHERE id = ? AND status = 'done'"
+                finished = self._db.execute(query, (job["id"],)).fetchone()
+                if finished and finished["add_when_done"]:
+                    self.upload(job["id"])
                 self._remove_old()
 
     def _next(self) -> sqlite3.Row | None:
         query = "SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1"
         return self._db.execute(query).fetchone()
+
+    def _fetch(self, job: sqlite3.Row) -> sqlite3.Row:
+        """Downloads the comic of a job from `add_books`, and fills in what the job did not know."""
+        if not self._bookorbit:
+            raise BookOrbitError("BookOrbit is not set up.")
+        folder = self.root / str(job["id"])
+        shutil.rmtree(folder, ignore_errors=True)
+        temp = folder / "temp"
+        temp.mkdir(parents=True)
+
+        def on_progress(size: int) -> None:
+            with self._changed:
+                if self._closing or not self._is_running(job["id"]):
+                    raise _Stopped
+            self._downloaded = size
+
+        book = self._bookorbit.source(job["book_id"])
+        source = temp / f"source{Path(book['name']).suffix.lower()}"
+        comic = self._store.find_book(book)
+        if comic:
+            _link_or_copy(self._store.source(comic["id"]), source)
+        else:
+            check_space(folder, book["bytes"])
+            with open(source, "wb") as file:
+                self._bookorbit.download(book["file_id"], file, on_progress)
+            check_signature(source)
+            # The pages are only looked at. KCC unpacks the comic again to convert it.
+            comic = self._store.workers.run("extract", str(source), str(temp / "pages"))
+        _refuse_damaged(comic)
+
+        settings = {"right_to_left": comic["right_to_left"], **json.loads(job["settings"])}
+        with self._changed:
+            if not self._is_running(job["id"]):
+                raise _Stopped
+            self._db.execute(
+                "UPDATE jobs SET name = ?, title = ?, settings = ?, pages = ? WHERE id = ?",
+                (
+                    book["name"],
+                    _title(comic, book["name"]),
+                    json.dumps(settings),
+                    len(comic["pages"]),
+                    job["id"],
+                ),
+            )
+            os.replace(source, folder / source.name)
+            return self._row(job["id"])
+
+    def _is_running(self, job_id: int) -> bool:
+        query = "SELECT 1 FROM jobs WHERE id = ? AND status = 'running'"
+        return self._db.execute(query, (job_id,)).fetchone() is not None
 
     def _convert(self, job: sqlite3.Row) -> tuple[str | None, int | None]:
         """Returns what went wrong, or else the size of the finished file."""
@@ -304,7 +403,7 @@ class JobQueue:
         error = None
         with open(folder / "log.txt", "wb") as output:
             with self._changed:
-                if self._closing or self._row(job["id"])["status"] != "running":
+                if self._closing or not self._is_running(job["id"]):
                     return None, None
                 process = self._process = subprocess.Popen(
                     command,
@@ -375,13 +474,42 @@ class JobQueue:
             (folder / "book.epub").unlink(missing_ok=True)
 
     def _remove_old(self) -> None:
+        # The latest file of a library comic stays until it was added to its book. Otherwise a
+        # long series could push out its first files before anyone has seen them.
         query = (
-            "SELECT id FROM jobs WHERE status NOT IN ('queued', 'running')"
+            "SELECT id FROM jobs AS job WHERE status NOT IN ('queued', 'running')"
             " AND upload IS NOT 'running'"
+            " AND NOT (status = 'done' AND book_id IS NOT NULL AND upload IS NOT 'done'"
+            "  AND NOT EXISTS (SELECT 1 FROM jobs AS newer WHERE newer.book_id = job.book_id"
+            "   AND newer.status = 'done' AND newer.id > job.id))"
             " ORDER BY finished_at DESC LIMIT -1 OFFSET ?"
         )
         for row in self._db.execute(query, (FINISHED_KEPT,)).fetchall():
             self.remove(row["id"])
+
+
+def _title(comic: dict, name: str) -> str:
+    """KCC names the book from ComicInfo.xml if it can. Otherwise it would use our file name."""
+    return "" if comic["series"] else Path(name).stem
+
+
+def _refuse_damaged(comic: dict) -> None:
+    damaged = [i for i, page in enumerate(comic["pages"], 1) if page["damaged"]]
+    if damaged:
+        raise JobConflict(f"Page {damaged[0]} is damaged, so KCC cannot convert this comic.")
+
+
+def _explain(problem: Exception, job_id: int) -> str:
+    # ComicError is matched by name, because importing it would load KCC into the web process.
+    readable = (BookOrbitError, JobConflict, NotAComic, NotEnoughSpace)
+    if isinstance(problem, readable) or type(problem).__name__ == "ComicError":
+        return str(problem)
+    if isinstance(problem, _Stopped):
+        return "The conversion was stopped."
+    if isinstance(problem, BrokenProcessPool):
+        return "The comic could not be unpacked, possibly because memory ran out."
+    log.error("Conversion %s failed", job_id, exc_info=problem)
+    return "The conversion could not be started. The log has details."
 
 
 def _link_or_copy(source: Path, target: Path) -> None:

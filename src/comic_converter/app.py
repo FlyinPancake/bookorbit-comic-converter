@@ -1,25 +1,25 @@
 import hashlib
 import logging
 import os
-import shutil
 import threading
 from collections import defaultdict
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .bookorbit import BookOrbit, BookOrbitError
 from .jobs import JobConflict, JobQueue
+from .saved import SavedSettings, Scope
 from .settings import ConversionSettings
-from .store import ComicStore, NotAComic, NotFound, Workers
+from .store import ComicStore, NotAComic, NotEnoughSpace, NotFound, Workers, check_space
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,17 @@ class NewJob(BaseModel):
     settings: ConversionSettings
 
 
+class NewSettings(BaseModel):
+    scope: Scope
+    settings: ConversionSettings
+
+
+class NewLibraryJobs(BaseModel):
+    book_ids: Annotated[list[int], Field(min_length=1, max_length=1000)]
+    # Whether each finished file is added to its book without asking again.
+    add_when_done: bool
+
+
 def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None) -> FastAPI:
     data_dir = data_dir or Path(os.environ.get("DATA_DIR", "data"))
     worker_count = int(os.environ.get("PREVIEW_WORKERS", min(4, os.cpu_count() or 1)))
@@ -46,9 +57,11 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     async def lifespan(app: FastAPI):
         app.state.workers = Workers(worker_count)
         app.state.store = ComicStore(data_dir, app.state.workers)
-        app.state.jobs = JobQueue(data_dir, convert_count, bookorbit)
+        app.state.saved = SavedSettings(data_dir)
+        app.state.jobs = JobQueue(data_dir, convert_count, app.state.store, bookorbit)
         yield
         app.state.jobs.close()
+        app.state.saved.close()
         app.state.workers.close()
         if bookorbit:
             bookorbit.close()
@@ -60,6 +73,20 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
 
     def jobs() -> JobQueue:
         return app.state.jobs
+
+    def saved() -> SavedSettings:
+        return app.state.saved
+
+    def with_settings(comic: dict) -> dict:
+        """Adds the saved settings to a comic from BookOrbit."""
+        book = comic.get("book")
+        return {**comic, "saved": saved().get(book)} if book else comic
+
+    def book_of(comic_id: str) -> dict:
+        book = store().get(comic_id).get("book")
+        if not book:
+            raise HTTPException(409, "This comic was not opened from BookOrbit.")
+        return book
 
     def library() -> BookOrbit:
         if not bookorbit:
@@ -73,6 +100,10 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     @app.exception_handler(NotAComic)
     async def not_a_comic(_request: Request, error: NotAComic):
         return JSONResponse({"detail": str(error)}, 415)
+
+    @app.exception_handler(NotEnoughSpace)
+    async def disk_full(_request: Request, error: NotEnoughSpace):
+        return JSONResponse({"detail": str(error)}, 507)
 
     @app.exception_handler(BookOrbitError)
     async def bookorbit_failed(_request: Request, error: BookOrbitError):
@@ -112,13 +143,29 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
                         raise HTTPException(413, "This file is larger than 2 GB.")
                     digest.update(chunk)
                     await run_in_threadpool(upload.write, chunk)
-            return await run_in_threadpool(_run, store().add, path, digest.hexdigest(), name)
+            comic = await run_in_threadpool(_run, store().add, path, digest.hexdigest(), name)
+            return with_settings(comic)
         finally:
             path.unlink(missing_ok=True)
 
     @app.get("/api/comics/{comic_id}")
     def get_comic(comic_id: str):
-        return store().get(comic_id)
+        return with_settings(store().get(comic_id))
+
+    @app.put("/api/comics/{comic_id}/settings")
+    def save_settings(comic_id: str, new: NewSettings):
+        book = book_of(comic_id)
+        if new.scope == "series" and not book.get("series_id"):
+            raise HTTPException(409, "This comic is not part of a series in BookOrbit.")
+        saved().save(book, new.scope, new.settings)
+        return saved().get(book)
+
+    @app.delete("/api/comics/{comic_id}/settings")
+    def use_series_settings(comic_id: str):
+        """Drops the comic's own settings and returns those of its series."""
+        book = book_of(comic_id)
+        saved().use_series(book)
+        return saved().get(book)
 
     @app.get("/api/comics/{comic_id}/pages/{number}/original")
     def original(comic_id: str, number: int):
@@ -155,9 +202,8 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
             book = library().source(book_id)
             known = store().find_book(book)
             if known:
-                return known
-            if shutil.disk_usage(data_dir).free < 3 * book["bytes"]:
-                raise HTTPException(507, "There is not enough disk space to open this comic.")
+                return with_settings(known)
+            check_space(data_dir, book["bytes"])
             upload = store().new_upload()
             path = Path(upload.name)
             try:
@@ -169,7 +215,7 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
                 with open(path, "rb") as file:
                     digest = hashlib.file_digest(file, "sha256").hexdigest()
                 comic = _run(store().add, path, digest, book["name"])
-                return store().set_book(comic["id"], book)
+                return with_settings(store().set_book(comic["id"], book))
             finally:
                 downloaded.pop(book_id, None)
                 path.unlink(missing_ok=True)
@@ -177,6 +223,17 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     @app.get("/api/library/{book_id}/download")
     def download_progress(book_id: int):
         return {"bytes": downloaded.get(book_id)}
+
+    @app.post("/api/library/convert", status_code=201)
+    def convert_books(new: NewLibraryJobs):
+        """Queues comics with their saved settings, except any that have a KEPUB or EPUB by now."""
+        wanted = set(new.book_ids)
+        books = [
+            (comic, saved().get(comic)["settings"])
+            for comic in library().comics()
+            if comic["book_id"] in wanted and not comic["kobo_format"]
+        ]
+        return jobs().add_books(books, new.add_when_done)
 
     @app.get("/api/jobs")
     def list_jobs():

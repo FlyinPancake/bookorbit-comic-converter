@@ -22,7 +22,7 @@ The app has no login, so do not expose it without one in front.
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Address to listen on |
 | `PORT` | `8000` | Port to listen on |
-| `DATA_DIR` | `data` | Where opened and converted comics are kept. It holds the 10 most recently opened comics, up to 20 GB, and the last 20 conversions. It deletes older ones. |
+| `DATA_DIR` | `data` | Where opened and converted comics are kept. It holds the 10 most recently opened comics, up to 20 GB, and the last 20 conversions. It deletes older ones, except the latest file of a BookOrbit comic that was not added to its book yet. |
 | `CONVERT_WORKERS` | 8, or the CPU count if lower | Processes KCC uses for the comic it is converting |
 | `PREVIEW_WORKERS` | 4, or the CPU count if lower | Pages converted at the same time |
 
@@ -39,6 +39,8 @@ Without these settings, the app only opens files from your computer.
 
 Limit the API key to the comics library, with read and write access and the permissions to download and upload books. The browser never receives the key.
 
-The app changes BookOrbit only when you press "Add to BookOrbit" on a finished conversion. It never changes or deletes a file there. If the book already has a KEPUB or EPUB, the app refuses, so delete that file in BookOrbit first.
+Settings for a BookOrbit comic are saved in `DATA_DIR` for its whole series, unless you choose "Only this comic". "Convert the series" converts every comic in the series that has no KEPUB or EPUB yet.
+
+The app changes BookOrbit only when you press "Add to BookOrbit" or "Convert and add to BookOrbit". It never changes or deletes a file there. If the book already has a KEPUB or EPUB, the app refuses, so delete that file in BookOrbit first.
 
 It was written against BookOrbit 3.13.0.

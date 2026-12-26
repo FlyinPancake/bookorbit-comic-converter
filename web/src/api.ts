@@ -1,3 +1,5 @@
+import { flushSaves } from "./saving";
+
 export interface Device {
   id: string;
   name: string;
@@ -39,12 +41,22 @@ export interface Comic {
   right_to_left: boolean;
   pages: Page[];
   /** Set when the comic was opened from BookOrbit. */
-  book?: { book_id: number; title: string };
+  book?: { book_id: number; title: string; series_id?: number | null; series?: string | null };
+  saved?: Saved;
+}
+
+export type Scope = "series" | "book";
+
+/** Settings on the server. They are null until something was changed. */
+export interface Saved {
+  scope: Scope;
+  settings: Settings | null;
 }
 
 export interface LibraryComic {
   book_id: number;
   title: string;
+  series_id: number | null;
   series: string | null;
   format: "cbz" | "cbr";
   bytes: number | null;
@@ -82,10 +94,13 @@ export interface Preview {
 
 export interface Job {
   id: number;
+  /** Empty if the comic was converted without being opened. */
   comic_id: string;
   name: string;
   settings: Settings;
+  /** Zero until the comic was downloaded. */
   pages: number;
+  downloaded_bytes: number;
   pages_done: number;
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   error: string | null;
@@ -95,6 +110,7 @@ export interface Job {
   book_id: number | null;
   upload: "running" | "done" | "failed" | null;
   upload_error: string | null;
+  add_when_done: boolean;
   uploaded_bytes: number;
 }
 
@@ -118,7 +134,22 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const getOptions = () => request<Options>("/api/options");
 
-export const getComic = (id: string) => request<Comic>(`/api/comics/${id}`);
+export async function getComic(id: string) {
+  await flushSaves();
+  return request<Comic>(`/api/comics/${id}`);
+}
+
+export const saveSettings = (comic: string, scope: Scope, settings: Settings) =>
+  request<Saved>(`/api/comics/${comic}/settings`, {
+    ...json({ scope, settings }),
+    method: "PUT",
+    // Lets the request finish if the page is closed right after a change.
+    keepalive: true,
+  });
+
+/** Drops the settings that a comic has of its own. */
+export const dropOwnSettings = (comic: string) =>
+  request<Saved>(`/api/comics/${comic}/settings`, { method: "DELETE" });
 
 export const openComic = (file: File) =>
   request<Comic>(`/api/comics?name=${encodeURIComponent(file.name)}`, {
@@ -128,8 +159,15 @@ export const openComic = (file: File) =>
 
 export const getLibrary = () => request<Library>("/api/library");
 
-export const openBook = (comic: LibraryComic) =>
-  request<Comic>(`/api/library/${comic.book_id}/open`, { method: "POST" });
+export async function openBook(comic: LibraryComic) {
+  await flushSaves();
+  return request<Comic>(`/api/library/${comic.book_id}/open`, { method: "POST" });
+}
+
+export async function convertBooks(book_ids: number[], add_when_done: boolean) {
+  await flushSaves();
+  return request<Job[]>("/api/library/convert", json({ book_ids, add_when_done }));
+}
 
 export const getDownloaded = (book: number) =>
   request<{ bytes: number | null }>(`/api/library/${book}/download`);

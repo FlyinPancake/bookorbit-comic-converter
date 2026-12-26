@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from "react";
 import type { Device, Settings } from "./api";
+import type { SettingsState } from "./useSettings";
 
 type Change = (change: Partial<Settings>) => void;
 
@@ -8,6 +9,7 @@ export function SettingsPanel({
   defaults,
   devices,
   rotatedAnyway,
+  series,
   onChange,
   children,
 }: {
@@ -15,6 +17,7 @@ export function SettingsPanel({
   defaults: Settings;
   devices: Device[];
   rotatedAnyway: boolean;
+  series: SettingsState["series"];
   onChange: Change;
   children: ReactNode;
 }) {
@@ -24,6 +27,15 @@ export function SettingsPanel({
   return (
     <aside className="settings" aria-label="Conversion settings">
       <div className="controls">
+      {series && (
+        <Choice
+          label="Save these settings for"
+          value={series.scope}
+          options={{ series: "Whole series", book: "Only this comic" }}
+          onChange={series.setScope}
+          hint={series.name}
+        />
+      )}
       <Choice
         label="Reading direction"
         value={settings.right_to_left ? "rtl" : "ltr"}

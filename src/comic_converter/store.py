@@ -38,6 +38,22 @@ class NotAComic(Exception):
     pass
 
 
+class NotEnoughSpace(Exception):
+    pass
+
+
+def check_signature(path: Path) -> None:
+    with open(path, "rb") as file:
+        if not file.read(8).startswith(SIGNATURES):
+            raise NotAComic("This is not a CBZ or CBR file, despite its name.")
+
+
+def check_space(folder: Path, comic_bytes: int) -> None:
+    """The comic itself, KCC's copy and the unpacked pages all need room."""
+    if shutil.disk_usage(folder).free < 3 * comic_bytes:
+        raise NotEnoughSpace("There is not enough disk space to open this comic.")
+
+
 class Workers:
     """A process pool that starts again after a worker dies, for example when memory runs out."""
 
@@ -84,9 +100,7 @@ class ComicStore:
     def add(self, upload: Path, digest: str, name: str) -> dict:
         comic_id = digest[:16]
         folder = self.root / comic_id
-        with open(upload, "rb") as file:
-            if not file.read(8).startswith(SIGNATURES):
-                raise NotAComic("This is not a CBZ or CBR file, despite its name.")
+        check_signature(upload)
         with self._open_lock:
             if (folder / "comic.json").exists():
                 os.utime(folder)

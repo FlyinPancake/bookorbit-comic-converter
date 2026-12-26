@@ -67,7 +67,7 @@ class BookOrbit:
                 file = _source_file(book["files"])
                 if file and book["status"] == "present":
                     comics.append(_describe(book, file))
-        return comics
+        return _in_reading_order(comics)
 
     def _books(self, library_id: int):
         page = 0
@@ -91,6 +91,8 @@ class BookOrbit:
         return {
             "book_id": book_id,
             "title": book["title"] or file["filename"],
+            "series_id": book["seriesId"],
+            "series": book["seriesName"],
             "file_id": file["id"],
             "file_hash": file.get("fileHash"),
             "name": file["filename"] or f"{book_id}.{file['format']}",
@@ -199,12 +201,30 @@ def _source_file(files: list[dict]) -> dict | None:
     return None
 
 
+def _in_reading_order(comics: list[dict]) -> list[dict]:
+    """BookOrbit sorts by series, but not by the number within a series."""
+    first = {}
+    for position, comic in enumerate(comics):
+        first.setdefault(comic["series_id"] or f"book {comic['book_id']}", position)
+
+    def order(comic: dict) -> tuple[int, float]:
+        try:
+            number = float(comic["series_index"])
+        except TypeError, ValueError:
+            number = float("inf")
+        return first[comic["series_id"] or f"book {comic['book_id']}"], number
+
+    return sorted(comics, key=order)
+
+
 def _describe(book: dict, file: dict) -> dict:
     formats = {other["format"] for other in book["files"]}
     return {
         "book_id": book["id"],
         "title": book["title"] or "Untitled",
+        "series_id": book["seriesId"],
         "series": book["seriesName"],
+        "series_index": book["seriesIndex"],
         "format": file["format"],
         "bytes": file["sizeBytes"],
         "kobo_format": next((kind for kind in KOBO_FORMATS if kind in formats), None),

@@ -59,7 +59,7 @@ The preview cannot show the screen's muted colours. A rough simulation can come 
 
 Shown first: reading direction, spread handling, cropping mode and strength, colour or greyscale, gamma, and rainbow removal for colour e-ink. An advanced section holds upscaling, stretching, border colour, contrast and JPEG quality.
 
-Settings are saved per series, with a library default and an optional override per book.
+Settings are saved per series, with an optional override per book. There is no library default yet.
 
 ### Jobs
 
@@ -108,9 +108,13 @@ The BookOrbit server rewrites a CBZ when its metadata changes, which changes the
 
 Done when: a comic goes from BookOrbit through the preview to the Kobo without touching a file by hand, and converting it again leaves one KEPUB on the book.
 
-### 4. Series
+### 4. Series (built, except outdated books)
 
-Save settings per series and queue every book that is not converted or is outdated.
+Save settings per series and queue every book that is not converted.
+
+A queued book is downloaded when its turn comes, into the job's own folder. So a long series does not push out the comics that are open for a preview.
+
+Queueing outdated books needs a way to replace a KEPUB, see milestone 3.
 
 Done when: volume 2 converts with the settings chosen for volume 1.
 

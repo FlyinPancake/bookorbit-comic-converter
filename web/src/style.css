@@ -539,6 +539,21 @@ figcaption strong {
   padding: 14px 0;
   border-top: 1px solid var(--line);
 }
+.jobs .compact {
+  margin: 14px 0;
+}
+.jobs .compact li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+}
+.jobs .job-actions {
+  margin-bottom: 10px;
+}
+.jobs li .job-actions {
+  margin-bottom: 0;
+}
 .jobs li strong {
   font-weight: 600;
   overflow-wrap: anywhere;

@@ -37,7 +37,9 @@ class FakeBookOrbit:
             "id": number,
             "title": title,
             "status": status,
+            "seriesId": 70,
             "seriesName": "A series",
+            "seriesIndex": str(number),
             "hasCover": number != 2,
             "coverVersion": "v1",
             "files": [
@@ -56,6 +58,9 @@ class FakeBookOrbit:
         next(b for b in self.books if b["id"] == number)["files"].append(file)
         return httpx.Response(201, json={**file, "role": "primary"})
 
+    def download(self) -> httpx.Response:
+        return httpx.Response(200, content=self.comic)
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {KEY}"
         path = request.url.path.removeprefix("/api/v1")
@@ -73,7 +78,7 @@ class FakeBookOrbit:
                 items = self.books[start : start + page["size"]]
                 return httpx.Response(200, json={"items": items, "total": len(self.books)})
             case ["books", "files", _file, "download"]:
-                return httpx.Response(200, content=self.comic)
+                return self.download()
             case ["books", _book, "thumbnail"]:
                 return httpx.Response(200, content=b"a cover")
             case ["books", number, "files"]:

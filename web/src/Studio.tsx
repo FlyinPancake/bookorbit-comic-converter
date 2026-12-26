@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   type Comic,
+  type LibraryComic,
   getPreview,
   type Options,
   type Preview,
@@ -11,30 +12,57 @@ import { ConvertBar, type JobList, JobsButton } from "./Jobs";
 import { SettingsPanel } from "./SettingsPanel";
 import { Stage } from "./Stage";
 import { useStored } from "./storage";
+import { type SettingsState, useBookSettings, useFileSettings } from "./useSettings";
 
 const TYPING = "input:not([type=radio], [type=checkbox]), select, textarea, dialog";
 
-export function Studio({
-  comic,
-  options,
-  jobs,
-  onOpenFile,
-  onLibrary,
-}: {
+interface Props {
   comic: Comic;
   options: Options;
+  library: LibraryComic[];
   jobs: JobList;
+  onError: (message: string) => void;
   onOpenFile: () => void;
   /** Missing when BookOrbit is not set up. */
   onLibrary?: () => void;
-}) {
+}
+
+export function Studio(props: Props) {
+  const { comic, options } = props;
   const defaults = useMemo(
     () => ({ ...options.defaults, right_to_left: comic.right_to_left }),
     [options, comic],
   );
+  return comic.book ? (
+    <BookStudio {...props} defaults={defaults} />
+  ) : (
+    <FileStudio {...props} defaults={defaults} />
+  );
+}
+
+type WithDefaults = Props & { defaults: Settings };
+
+const BookStudio = (props: WithDefaults) => (
+  <Desk {...props} state={useBookSettings(props.comic, props.defaults, props.onError)} />
+);
+
+const FileStudio = (props: WithDefaults) => (
+  <Desk {...props} state={useFileSettings(props.comic, props.defaults)} />
+);
+
+function Desk({
+  comic,
+  options,
+  library,
+  jobs,
+  defaults,
+  state,
+  onOpenFile,
+  onLibrary,
+}: WithDefaults & { state: SettingsState }) {
+  const { settings } = state;
   // BookOrbit rewrites a CBZ when its metadata changes, which gives the comic a new id.
   const owner = comic.book ? `book:${comic.book.book_id}` : comic.id;
-  const [settings, setSettings] = useStored<Settings>(`settings:${owner}`, defaults);
   const [pinned, setPinned] = useStored<number[]>(`pinned:${owner}`, []);
   const [page, setPage] = useState(1);
   const { preview, error, busy } = usePreview(comic, page, settings);
@@ -114,9 +142,10 @@ export function Studio({
           settings.spreads === "split" &&
           !!preview?.outputs.some((output) => output.part === "rotated")
         }
-        onChange={(change) => setSettings((current) => ({ ...current, ...change }))}
+        series={state.series}
+        onChange={state.change}
       >
-        <ConvertBar comic={comic} settings={settings} list={jobs} />
+        <ConvertBar comic={comic} settings={settings} library={library} list={jobs} />
       </SettingsPanel>
     </div>
   );
