@@ -1,0 +1,18 @@
+# Publishes the image when a version tag such as v0.1.0 is pushed.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    permissions:
+      contents: read
+      packages: write
+    uses: $/.github/workflows/image.yml
+    with:
+      push: true
