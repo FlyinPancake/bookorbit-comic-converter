@@ -587,25 +587,123 @@ progress:indeterminate::-moz-progress-bar {
   margin-top: 4px;
 }
 
-.library .filter {
-  width: fit-content;
-  margin: 26px var(--edge) 0;
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 4px var(--edge) 0;
 }
-.library .filter span {
+.search {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 18rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 18px;
+}
+.search::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: var(--border);
+  background: var(--paper);
+  transform: skewX(-10deg);
+}
+.search:focus-within::before {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.search input::-webkit-search-cancel-button {
+  filter: brightness(0);
+}
+.search input::placeholder {
+  color: var(--ink-soft);
+  font-weight: 400;
+  opacity: 1;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.choice select {
+  min-height: 46px;
+  padding: 5px 8px;
+  border: var(--border);
+  border-radius: 0;
+  background: var(--paper);
+  font-weight: 600;
+}
+/* The kind and the state come on a row of their own. */
+.tools::after {
+  content: "";
+  order: 1;
+  flex-basis: 100%;
+}
+.tabs {
+  order: 2;
+}
+.tabs .choices {
+  flex-wrap: wrap;
+}
+.tabs span {
   min-height: 34px;
-  padding-inline: 16px;
+  padding-inline: 14px;
   font-size: 1rem;
   font-weight: 600;
+}
+.tools + .splash {
+  margin-top: 40px;
 }
 .library .hint {
   max-width: 60ch;
   margin: 16px var(--edge) 0;
 }
-.library main > ul {
+.library main ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 34px 26px;
-  padding: 22px var(--edge) 64px;
+  padding: 22px var(--edge) 0;
+}
+.library main {
+  padding-bottom: 64px;
+}
+.group h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin: 38px var(--edge) 0;
+  padding-top: 10px;
+  border-top: var(--border);
+  font-size: 1.7rem;
+}
+.group h2 small {
+  color: var(--ink);
+  font-family: "Schibsted Grotesk Variable", system-ui, sans-serif;
+  font-size: 1rem;
+  font-stretch: normal;
+  font-style: normal;
+  font-weight: 500;
 }
 .book {
   display: block;
@@ -1402,7 +1500,20 @@ p + .actions {
   .caption strong {
     font-size: 1.1rem;
   }
-  .library main > ul {
+  .search {
+    flex-basis: 100%;
+  }
+  .choice {
+    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+  .tabs span {
+    padding-inline: 10px;
+    font-size: var(--small);
+  }
+  .library main ul {
     grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
     gap: 28px 18px;
   }

@@ -320,6 +320,8 @@ def _describe(book: dict, file: dict) -> dict:
         "series_id": book["seriesId"],
         "series": book["seriesName"],
         "series_index": book["seriesIndex"],
+        "authors": book["authors"],
+        "added_at": book["addedAt"],
         "format": file["format"],
         "bytes": file["sizeBytes"],
         "kobo_format": next((kind for kind in KOBO_FORMATS if kind in formats), None),

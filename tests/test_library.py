@@ -42,6 +42,8 @@ class FakeBookOrbit:
             "seriesId": 70,
             "seriesName": "A series",
             "seriesIndex": str(number),
+            "authors": ["An author"],
+            "addedAt": f"2026-10-0{number}T13:08:12.362Z",
             "hasCover": number != 2,
             "coverVersion": "v1",
             "files": [
@@ -145,6 +147,8 @@ def test_lists_only_comics_that_can_be_converted_in_place(connected, server):
     listed = [(comic["title"], comic["kobo_format"]) for comic in library["comics"]]
     assert listed == [("Not converted", None), ("Converted", "kepub"), ("Only a PDF", None)]
     assert [comic["cover_version"] for comic in library["comics"]] == ["v1", None, "v1"]
+    first = library["comics"][0]
+    assert (first["authors"], first["added_at"]) == (["An author"], "2026-10-01T13:08:12.362Z")
     # Nothing was converted by this app yet, so it may not replace the KEPUB of the second book.
     assert not any(comic["added_by_app"] or comic["outdated"] for comic in library["comics"])
     assert "POST /libraries/6/books" not in server.requests

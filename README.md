@@ -62,6 +62,20 @@ The app changes BookOrbit only when you press "Add to BookOrbit", "Replace in Bo
 
 It never changes or deletes the comic itself. If you delete `DATA_DIR`, the app no longer knows which files it added, so it asks before it replaces them.
 
+### Finding a comic
+
+The search box looks in the titles, series and authors. It ignores accents and punctuation, so "oriasgyemant" finds "Az Óriásgyémánt Elrablása".
+
+You can group the library by series or by author, and sort it by series, title, date added or size. A comic that is the only one of its series or author goes to "Everything else". Each browser remembers the grouping and the order.
+
+These filters show comics by their state:
+
+- "Not converted": the comic has no KEPUB or EPUB.
+- "Converted here": this app added the KEPUB.
+- "Converted elsewhere": the KEPUB or EPUB came from somewhere else.
+- "Old settings": the settings changed after the conversion.
+- "Needs a look": a conversion or upload failed, or there are pages to check.
+
 ### Settings of a series
 
 Settings for a BookOrbit comic are saved in `DATA_DIR` for its whole series, unless you choose "Only this comic". "Convert the series" converts every comic in the series that has no KEPUB or EPUB yet. It can also redo the comics that the app converted with other settings than the current ones. The library lists those under "Old settings".

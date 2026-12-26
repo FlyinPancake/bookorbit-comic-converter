@@ -58,6 +58,9 @@ export interface LibraryComic {
   title: string;
   series_id: number | null;
   series: string | null;
+  authors: string[];
+  /** When BookOrbit found it, as an ISO date. */
+  added_at: string | null;
   format: "cbz" | "cbr" | "pdf";
   bytes: number | null;
   /** The format that BookOrbit can already send to a Kobo. */

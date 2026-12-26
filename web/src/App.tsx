@@ -11,6 +11,7 @@ import {
   openComic,
   type Options,
 } from "./api";
+import { everything } from "./filter";
 import { type JobList, JobsButton, useJobs } from "./Jobs";
 import { LibraryPage } from "./Library";
 import { Notice, NoticeContext } from "./Notice";
@@ -30,6 +31,7 @@ export function App() {
   const [library, setLibrary] = useState<Library>();
   const [libraryError, setLibraryError] = useState("");
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState(everything);
   const [dragging, setDragging] = useState(false);
   const jobs = useJobs(library, setError);
   const picker = useRef<HTMLInputElement>(null);
@@ -184,6 +186,8 @@ export function App() {
               library={library}
               error={libraryError}
               jobs={jobs}
+              filter={filter}
+              onFilter={setFilter}
               onOpen={(chosen, cover) =>
                 void open(chosen.title, () => openBook(chosen), chosen, cover)
               }
