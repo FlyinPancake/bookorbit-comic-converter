@@ -5,6 +5,7 @@ import zipfile
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import ImageDraw
 
 from comic_converter import jobs as jobs_module
 from comic_converter.app import create_app
@@ -14,6 +15,7 @@ from comic_converter.settings import ConversionSettings
 from .conftest import draw_page
 from .test_jobs import get, wait_for
 from .test_library import KEY, FakeBookOrbit
+from .test_upload import upload
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +129,7 @@ def test_a_comic_without_a_series_keeps_its_own_settings(connected):
 
 
 def test_a_file_has_no_settings_on_the_server(client, cbz):
-    params = {"name": "a.cbz"}
+    params = {"name": cbz.name}
     comic = client.post("/api/comics", params=params, content=cbz.read_bytes()).json()
     assert "saved" not in comic
     assert save(client, comic, "book").status_code == 409
@@ -223,3 +225,77 @@ def test_files_waiting_to_be_added_are_kept(connected, monkeypatch):
     # Only the older file of book 1 was replaced by a newer one.
     left = [job["id"] for job in connected.get("/api/jobs").json()]
     assert left == [again["id"], first[2]["id"], first[1]["id"]]
+
+
+def library(client):
+    return {comic["book_id"]: comic for comic in client.get("/api/library").json()["comics"]}
+
+
+def test_converts_only_outdated_comics_again(connected, server):
+    comic = open_book(connected, 1)
+    save(connected, comic, "series", gamma=1.4)
+    for job in convert(connected, 1, 3, add=True):
+        wait_for(connected, job["id"], "done", "failed")
+        while get(connected, job["id"])["upload"] != "done":
+            time.sleep(0.02)
+    listed = library(connected)
+    assert [listed[n]["added_by_app"] for n in (1, 2, 3, 4)] == [True, False, True, False]
+    assert not any(comic["outdated"] for comic in listed.values())
+    assert convert(connected, 1, 2, 3) == []
+
+    # Book 3 keeps its settings. Book 2 has a KEPUB from somewhere else, so it stays as it is.
+    connected.app.state.saved.save(listed[3], "book", ConversionSettings(gamma=1.4))
+    save(connected, comic, "series", gamma=2.0)
+    listed = library(connected)
+    assert [n for n, comic in listed.items() if comic["outdated"]] == [1]
+    server.permissions.remove("library_delete_books")
+    assert connected.get("/api/library").json()["can_replace"] is False
+    assert convert(connected, 1, 2, 3) == []
+
+    server.permissions.append("library_delete_books")
+    [again] = convert(connected, 1, 2, 3, add=True)
+    job = wait_for(connected, again["id"], "done", "failed")
+    while (job := get(connected, again["id"]))["upload"] == "running":
+        time.sleep(0.02)
+    assert (job["upload"], job["replaced"], job["settings"]["gamma"]) == ("done", True, 2.0)
+    assert not library(connected)[1]["outdated"]
+    # Going back to the first settings makes the new file outdated instead.
+    save(connected, comic, "series", gamma=1.4)
+    assert library(connected)[1]["outdated"]
+
+
+def test_a_comic_with_pages_to_check_is_not_added_by_itself(connected, server, tmp_path):
+    page = draw_page(1, width=1400, height=2150)
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((0, 0, 1400, 2150), fill="white")
+    draw.rectangle((200, 200, 1200, 1900), fill=(90, 140, 200), outline="black", width=7)
+    page.save(tmp_path / "plain.png")
+    for y in range(400, 1600, 200):
+        draw.rectangle((1190, y, 1290, y + 3), fill=(170, 170, 170))
+    page.save(tmp_path / "cut.png")
+    with zipfile.ZipFile(tmp_path / "comic.cbz", "w") as book:
+        # The chapters are not in the order in which the archive lists them.
+        for name in ("Chapter 10/1", "Chapter 2/2", "Chapter 2/10", "Chapter 1/1"):
+            kind = "cut" if name in ("Chapter 2/10", "Chapter 10/1") else "plain"
+            book.write(tmp_path / f"{kind}.png", f"{name}.png")
+    server.comic = (tmp_path / "comic.cbz").read_bytes()
+
+    comic = open_book(connected, 1)
+    url = f"/api/comics/{comic['id']}/pages"
+    for strength, expected in ((1.0, [[], [], [], []]), (2.0, [[], [], ["right"], ["right"]])):
+        previews = [
+            connected.post(f"{url}/{n}/preview", json={"crop_strength": strength}).json()
+            for n in (1, 2, 3, 4)
+        ]
+        assert [preview["cut"] for preview in previews] == expected
+
+    save(connected, comic, "series", crop_strength=2.0)
+    [job] = convert(connected, 1, add=True)
+    job = wait_for(connected, job["id"], "done", "failed")
+    assert (job["to_check"], job["upload"], server.received) == ([3, 4], None, [])
+    # Someone looked at the pages and still wants it.
+    assert upload(connected, job["id"])["upload"] == "done"
+
+    save(connected, comic, "series", crop_strength=1.0)
+    [job] = convert(connected, 1)
+    assert wait_for(connected, job["id"], "done", "failed")["to_check"] == []

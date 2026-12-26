@@ -11,9 +11,9 @@ import {
   thumbnailUrl,
 } from "./api";
 import { usePageColour } from "./colour";
-import { Filmstrip } from "./Filmstrip";
+import { Filmstrip, type Shown } from "./Filmstrip";
 import { Back } from "./icons";
-import { ConvertBar, type JobList, JobsButton } from "./Jobs";
+import { ConvertBar, type JobList, JobsButton, latestJob } from "./Jobs";
 import { Masthead } from "./Masthead";
 import { SettingsPanel } from "./SettingsPanel";
 import { Stage } from "./Stage";
@@ -26,6 +26,7 @@ interface Props {
   comic: Comic;
   options: Options;
   library: LibraryComic[];
+  onRefreshLibrary: () => Promise<void>;
   jobs: JobList;
   onError: (message: string) => void;
   onOpenFile: () => void;
@@ -60,6 +61,7 @@ function Desk({
   comic,
   options,
   library,
+  onRefreshLibrary,
   jobs,
   defaults,
   state,
@@ -73,6 +75,15 @@ function Desk({
   const owner = comic.book ? `book:${comic.book.book_id}` : comic.id;
   const [pinned, setPinned] = useStored<number[]>(`pinned:${owner}`, []);
   const [page, setPage] = useState(1);
+  const [shown, setShown] = useState<Shown>("all");
+  const last = comic.pages.length;
+  const toCheck = latestJob(jobs, comic)?.to_check.filter((number) => number <= last) ?? [];
+  const groups = { all: null, pinned: pinned.filter((pin) => pin <= last), toCheck };
+  // A group can become empty while it is shown.
+  const group = groups[shown]?.length ? groups[shown] : null;
+  const pages = group ?? comic.pages.map((_, index) => index + 1);
+  const previous = pages.filter((number) => number < page).at(-1);
+  const next = pages.find((number) => number > page);
   const { preview, error, busy } = usePreview(comic, page, settings);
   const device =
     options.devices.find((candidate) => candidate.id === settings.device) ?? options.devices[0]!;
@@ -94,8 +105,8 @@ function Desk({
       if (event.ctrlKey || event.metaKey || event.altKey || target.closest(TYPING)) return;
       // Arrow keys move between radio buttons, so leave them alone there.
       if (target.matches("[type=radio]") && event.key.startsWith("Arrow")) return;
-      if (event.key === "ArrowRight") setPage((n) => Math.min(n + 1, comic.pages.length));
-      else if (event.key === "ArrowLeft") setPage((n) => Math.max(n - 1, 1));
+      if (event.key === "ArrowRight") setPage(next ?? page);
+      else if (event.key === "ArrowLeft") setPage(previous ?? page);
       else if (event.key === "p") togglePin();
       else return;
       event.preventDefault();
@@ -133,7 +144,13 @@ function Desk({
       <Filmstrip
         comic={comic}
         page={page}
-        pinned={pinned.filter((pin) => pin <= comic.pages.length)}
+        pages={pages}
+        previous={previous}
+        next={next}
+        shown={group ? shown : "all"}
+        pinned={groups.pinned}
+        toCheck={toCheck}
+        onShow={setShown}
         onSelect={setPage}
         onTogglePin={togglePin}
       />
@@ -148,7 +165,17 @@ function Desk({
         series={state.series}
         onChange={state.change}
       >
-        <ConvertBar comic={comic} settings={settings} library={library} list={jobs} />
+        <ConvertBar
+          comic={comic}
+          settings={settings}
+          library={library}
+          list={jobs}
+          onRefreshLibrary={onRefreshLibrary}
+          onCheck={() => {
+            setShown("toCheck");
+            setPage(toCheck[0]!);
+          }}
+        />
       </SettingsPanel>
     </div>
   );

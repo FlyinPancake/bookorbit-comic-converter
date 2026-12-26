@@ -23,6 +23,7 @@ import time
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
+from .added import AddedFiles
 from .bookorbit import BookOrbit, BookOrbitError
 from .settings import ConversionSettings
 from .store import (
@@ -56,7 +57,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   upload TEXT CHECK (upload IN ('running', 'done', 'failed')),
   upload_error TEXT,
   upload_file_id INTEGER,
-  add_when_done INTEGER NOT NULL DEFAULT 0
+  add_when_done INTEGER NOT NULL DEFAULT 0,
+  replaced INTEGER NOT NULL DEFAULT 0,
+  to_check TEXT NOT NULL DEFAULT '[]'
 )
 """
 # Added after the first version of the table.
@@ -66,6 +69,10 @@ NEW_COLUMNS = {
     "upload_error": "TEXT",
     "upload_file_id": "INTEGER",
     "add_when_done": "INTEGER NOT NULL DEFAULT 0",
+    # Whether the upload replaced an earlier KEPUB.
+    "replaced": "INTEGER NOT NULL DEFAULT 0",
+    # The numbers of the pages where the crop cuts something off.
+    "to_check": "TEXT NOT NULL DEFAULT '[]'",
 }
 
 
@@ -106,6 +113,7 @@ class JobQueue:
         self._closing = False
         self._process: subprocess.Popen | None = None
         self._pages_done = 0
+        self._to_check: list[int] = []
         self._downloaded = 0
         self._store = store
         self._bookorbit = bookorbit
@@ -120,6 +128,7 @@ class JobQueue:
         for name, kind in NEW_COLUMNS.items():
             if name not in columns:
                 self._db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+        self.added = AddedFiles(data_dir)
         # These were running when the app stopped.
         self._db.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
         self._db.execute(
@@ -136,6 +145,7 @@ class JobQueue:
             self._kill()
             self._changed.notify_all()
         self._thread.join()
+        self.added.close()
         self._db.close()
 
     def list(self) -> list[dict]:
@@ -249,24 +259,39 @@ class JobQueue:
             # A daemon, so that a server that never answers cannot keep the app from stopping.
             threading.Thread(
                 target=self._upload,
-                args=(job_id, row["book_id"], path, f"{stem}.kepub"),
+                args=(row, path, stem),
                 name=f"upload-{job_id}",
                 daemon=True,
             ).start()
             return self._describe(self._row(job_id))
 
-    def _upload(self, job_id: int, book_id: int, path: Path, name: str) -> None:
+    def _upload(self, job: sqlite3.Row, path: Path, stem: str) -> None:
+        job_id, book_id = job["id"], job["book_id"]
+
         def on_read(size: int) -> None:
             if self._closing:
                 raise _Stopped
             self._uploaded[job_id] = size
 
-        file_id = error = None
+        def on_added(file_id: int) -> None:
+            """Without this record, a KEPUB that was only just added could not be replaced."""
+            with self._changed:
+                if self._closing:
+                    raise _Stopped
+                self.added.add(book_id, file_id, job["settings"])
+                self._db.execute(
+                    "UPDATE jobs SET upload_file_id = ? WHERE id = ?", (file_id, job_id)
+                )
+
+        replaced, error = False, None
         # One at a time, because BookOrbit may hold each upload in memory until it is complete.
         with self._upload_turn:
             try:
                 with _Upload(path, on_read) as file:
-                    file_id = self._bookorbit.add_kepub(book_id, name, file)
+                    added = self.added.of_book(book_id)
+                    replaced = self._bookorbit.add_kepub(
+                        book_id, stem, file, added, job["upload_file_id"], on_added
+                    )
             except BookOrbitError as problem:
                 error = str(problem)
             except _Stopped:
@@ -279,8 +304,8 @@ class JobQueue:
             if self._closing:
                 return
             self._db.execute(
-                "UPDATE jobs SET upload = ?, upload_error = ?, upload_file_id = ? WHERE id = ?",
-                ("failed" if error else "done", error, file_id, job_id),
+                "UPDATE jobs SET upload = ?, upload_error = ?, replaced = ? WHERE id = ?",
+                ("failed" if error else "done", error, replaced, job_id),
             )
 
     def _row(self, job_id: int) -> sqlite3.Row:
@@ -296,15 +321,19 @@ class JobQueue:
         job["pages_done"] = self._pages_done if job["status"] == "running" else 0
         job["downloaded_bytes"] = self._downloaded if job["status"] == "running" else 0
         job["add_when_done"] = bool(job["add_when_done"])
+        job["replaced"] = bool(job["replaced"])
+        job["to_check"] = json.loads(job["to_check"])
         job["uploaded_bytes"] = self._uploaded.get(job["id"], 0)
         return job
 
     def _finish(self, job_id: int, status: str, error: str | None = None, size: int | None = None):
         """Records how a job ended, unless it was cancelled first."""
+        # A job can be cancelled while the pages of another one are converting.
+        to_check = json.dumps(sorted(self._to_check) if status == "done" else [])
         self._db.execute(
-            "UPDATE jobs SET status = ?, error = ?, bytes = ?, finished_at = ?"
+            "UPDATE jobs SET status = ?, error = ?, bytes = ?, finished_at = ?, to_check = ?"
             " WHERE id = ? AND status IN ('queued', 'running')",
-            (status, error, size, time.time(), job_id),
+            (status, error, size, time.time(), to_check, job_id),
         )
 
     def _loop(self) -> None:
@@ -315,6 +344,7 @@ class JobQueue:
                 if self._closing:
                     return
                 self._pages_done = self._downloaded = 0
+                self._to_check = []
                 self._db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job["id"],))
             try:
                 if not job["pages"]:
@@ -327,9 +357,12 @@ class JobQueue:
                     return
                 self._finish(job["id"], "failed" if error else "done", error, size)
                 self._clean(job["id"])
-                query = "SELECT add_when_done FROM jobs WHERE id = ? AND status = 'done'"
-                finished = self._db.execute(query, (job["id"],)).fetchone()
-                if finished and finished["add_when_done"]:
+                # Someone should look at the pages that need a check before they reach BookOrbit.
+                query = (
+                    "SELECT 1 FROM jobs WHERE id = ? AND status = 'done' AND add_when_done"
+                    " AND to_check = '[]'"
+                )
+                if self._db.execute(query, (job["id"],)).fetchone():
                     self.upload(job["id"])
                 self._remove_old()
 
@@ -361,9 +394,9 @@ class JobQueue:
             check_space(folder, book["bytes"])
             with open(source, "wb") as file:
                 self._bookorbit.download(book["file_id"], file, on_progress)
-            check_signature(source)
+            check_signature(source, source.name)
             # The pages are only looked at. KCC unpacks the comic again to convert it.
-            comic = self._store.workers.run("extract", str(source), str(temp / "pages"))
+            comic = self._store.unpack(source, temp / "pages")
         _refuse_damaged(comic)
 
         settings = {"right_to_left": comic["right_to_left"], **json.loads(job["settings"])}
@@ -425,6 +458,8 @@ class JobQueue:
                     event = json.loads(line)
                     error = event.get("error", error)
                     self._pages_done = event.get("done", self._pages_done)
+                    if "check" in event:
+                        self._to_check.append(event["check"])
                 code = process.wait()
             except Exception:
                 # Its files are about to be deleted, so it must not keep running.

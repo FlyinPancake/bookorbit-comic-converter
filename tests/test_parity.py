@@ -44,7 +44,7 @@ def convert(source: Path, settings: ConversionSettings, folder: Path) -> list[by
 
 
 @pytest.mark.parametrize("values", SETTINGS.values(), ids=SETTINGS.keys())
-@pytest.mark.parametrize("kind", ["cbz", "cbr"])
+@pytest.mark.parametrize("kind", ["cbz", "cbr", "scanned_pdf", "drawn_pdf"])
 def test_previews_match_a_full_conversion(kind, values, client, upload, request, tmp_path):
     source = request.getfixturevalue(kind)
     expected = convert(source, ConversionSettings(**values), tmp_path)

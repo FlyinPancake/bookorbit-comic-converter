@@ -10,8 +10,11 @@ from typing import BinaryIO
 
 import httpx
 
-SOURCE_FORMATS = ("cbz", "cbr")
+SOURCE_FORMATS = ("cbz", "cbr", "pdf")
 KOBO_FORMATS = ("kepub", "epub")
+# A PDF next to one of these belongs to an ordinary book.
+EBOOK_FORMATS = {"epub", "mobi", "azw", "azw3", "fb2"}
+DELETE_PERMISSIONS = {"library_delete_books", "*"}
 PAGE_SIZE = 200
 # After the last byte arrives, BookOrbit still copies the file from its temp folder to the library.
 UPLOAD_REPLY_SECONDS = 600
@@ -26,10 +29,11 @@ class BookOrbit:
         self,
         url: str,
         api_key: str,
-        library: str | None = None,
+        libraries: str | None = None,
         transport: httpx.BaseTransport | None = None,
     ):
-        self._library = library
+        """`libraries` are the names of the libraries to list, separated by commas."""
+        self._libraries = [name.strip() for name in (libraries or "").split(",") if name.strip()]
         self._http = httpx.Client(
             base_url=f"{url.rstrip('/')}/api/v1",
             headers={"Authorization": f"Bearer {api_key}"},
@@ -52,12 +56,13 @@ class BookOrbit:
         self._http.close()
 
     def comics(self) -> list[dict]:
-        """The books that have a CBZ or CBR, in series order."""
+        """The books that have a CBZ, a CBR, or a PDF that may be a comic, in series order."""
         libraries = self._json("GET", "/libraries")
-        if self._library:
-            libraries = [library for library in libraries if library["name"] == self._library]
-            if not libraries:
-                raise BookOrbitError(f"BookOrbit shows no library called {self._library}.")
+        if self._libraries:
+            missing = set(self._libraries) - {library["name"] for library in libraries}
+            if missing:
+                raise BookOrbitError(f"BookOrbit shows no library called {min(missing)}.")
+            libraries = [library for library in libraries if library["name"] in self._libraries]
         comics = []
         for library in libraries:
             # BookOrbit cannot add a converted file to a book in the other mode.
@@ -65,6 +70,9 @@ class BookOrbit:
                 continue
             for book in self._books(library["id"]):
                 file = _source_file(book["files"])
+                formats = {other["format"] for other in book["files"]}
+                if file and file["format"] == "pdf" and formats & EBOOK_FORMATS:
+                    continue
                 if file and book["status"] == "present":
                     comics.append(_describe(book, file))
         return _in_reading_order(comics)
@@ -87,7 +95,7 @@ class BookOrbit:
         book = self._json("GET", f"/books/{book_id}")
         file = _source_file(book["files"])
         if not file:
-            raise BookOrbitError("This book no longer has a CBZ or CBR.")
+            raise BookOrbitError("This book no longer has a CBZ, CBR or PDF.")
         return {
             "book_id": book_id,
             "title": book["title"] or file["filename"],
@@ -114,17 +122,76 @@ class BookOrbit:
                 error
             )
 
-    def add_kepub(self, book_id: int, name: str, file: BinaryIO) -> int:
-        """Adds a file to a book and returns its id. The book must not have a KEPUB or EPUB yet."""
-        existing = self._kobo_file(book_id)
-        if existing:
+    def can_delete(self) -> bool:
+        """Whether the API key may delete files, which replacing a KEPUB needs."""
+        return bool(DELETE_PERMISSIONS & set(self._json("GET", "/auth/me")["permissions"]))
+
+    def add_kepub(
+        self,
+        book_id: int,
+        stem: str,
+        file: BinaryIO,
+        added: set[int],
+        last_try: int | None,
+        on_added: Callable[[int], None],
+    ) -> bool:
+        """Adds a file to a book. Returns whether it replaced an earlier one.
+
+        `added` are the files that this app added to the book before. Only those are deleted, and
+        only once the new file is there. `on_added` gets the id of the new file before that.
+        `last_try` is the file that an earlier try added, if it failed later on.
+        """
+        size = os.fstat(file.fileno()).st_size
+        files = self._files(book_id)
+        old, arrived = [], None
+        for other in files:
+            if other["format"] not in KOBO_FORMATS:
+                continue
             # An earlier try may have arrived just before the app stopped or lost the connection.
-            if existing["sizeBytes"] == os.fstat(file.fileno()).st_size:
-                return existing["id"]
-            kind = "a KEPUB" if existing["format"] == "kepub" else "an EPUB"
+            unknown = other["id"] not in added
+            if other["id"] == last_try or (unknown and other["sizeBytes"] == size):
+                arrived = other["id"]
+            elif unknown or other["format"] != "kepub":
+                kind = "a KEPUB" if other["format"] == "kepub" else "an EPUB"
+                raise BookOrbitError(
+                    f"This book already has {kind} that this app did not add. "
+                    "Delete that file in BookOrbit, then try again."
+                )
+            else:
+                old.append(other["id"])
+        if old and not self.can_delete():
             raise BookOrbitError(
-                f"This book already has {kind}. Delete that file in BookOrbit, then try again."
+                "The API key may not delete files, so the KEPUB from the earlier conversion "
+                "cannot be replaced. Use a key with the permission to delete books."
             )
+
+        if arrived is None:
+            arrived = self._send(book_id, _free_name(stem, files), file, size, files)
+        on_added(arrived)
+        if old:
+            self._delete_old(book_id, old, arrived, size)
+        return bool(old)
+
+    def _delete_old(self, book_id: int, old: list[int], new: int, new_size: int) -> None:
+        kept = {file["id"]: file["sizeBytes"] for file in self._files(book_id)}
+        if kept.get(new) != new_size:
+            raise BookOrbitError(
+                "BookOrbit does not show the new KEPUB yet, so the old one was not deleted. "
+                "Try again."
+            )
+        for file_id in old:
+            problem = ""
+            try:
+                self._request("DELETE", f"/books/files/{file_id}")
+            except BookOrbitError as error:
+                problem = str(error)
+            # The answer may be lost even though the file was deleted.
+            if problem and any(file["id"] == file_id for file in self._files(book_id)):
+                raise BookOrbitError(
+                    f"The new KEPUB was added, but the old one could not be deleted. {problem}"
+                )
+
+    def _send(self, book_id: int, name: str, file: BinaryIO, size: int, before: list[dict]) -> int:
         response = None
         try:
             response = self._http.post(
@@ -136,9 +203,10 @@ class BookOrbit:
             pass
         if response is None or response.status_code in (500, 502, 503, 504):
             # The file may have arrived even though the answer did not.
-            added = self._kobo_file(book_id)
-            if added:
-                return added["id"]
+            known = {other["id"] for other in before}
+            for other in self._files(book_id):
+                if other["id"] not in known and other["sizeBytes"] == size:
+                    return other["id"]
         if response is None:
             raise BookOrbitError("The upload to BookOrbit was interrupted. Try again.")
         if response.status_code in (400, 409, 413, 507):
@@ -149,9 +217,8 @@ class BookOrbit:
         except (ValueError, KeyError) as error:
             raise BookOrbitError("BookOrbit gave an answer that this app cannot read.") from error
 
-    def _kobo_file(self, book_id: int) -> dict | None:
-        files = self._json("GET", f"/books/{book_id}")["files"]
-        return next((file for file in files if file["format"] in KOBO_FORMATS), None)
+    def _files(self, book_id: int) -> list[dict]:
+        return self._json("GET", f"/books/{book_id}")["files"]
 
     def _json(self, method: str, path: str, **options):
         try:
@@ -175,13 +242,22 @@ def _check(response: httpx.Response) -> None:
         401: "BookOrbit refused the API key. It may have expired or been revoked.",
         403: (
             "The API key is missing a permission. It needs read and write access to the library, "
-            "and the permissions to download and upload books."
+            "and the permissions to download, upload and delete books."
         ),
         404: "BookOrbit no longer has this book.",
         429: "BookOrbit is limiting requests. Wait a minute and try again.",
     }
     code = response.status_code
     raise BookOrbitError(messages.get(code, f"BookOrbit answered with error {code}."))
+
+
+def _free_name(stem: str, files: list[dict]) -> str:
+    """BookOrbit refuses a file with the same name as another file of the book."""
+    taken = {(file.get("filename") or "").lower() for file in files}
+    name, number = f"{stem}.kepub", 2
+    while name.lower() in taken:
+        name, number = f"{stem} ({number}).kepub", number + 1
+    return name
 
 
 def _refusal(response: httpx.Response) -> str:
@@ -228,5 +304,6 @@ def _describe(book: dict, file: dict) -> dict:
         "format": file["format"],
         "bytes": file["sizeBytes"],
         "kobo_format": next((kind for kind in KOBO_FORMATS if kind in formats), None),
+        "kobo_files": [other["id"] for other in book["files"] if other["format"] in KOBO_FORMATS],
         "cover_version": book["coverVersion"] if book["hasCover"] else None,
     }

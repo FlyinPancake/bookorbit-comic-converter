@@ -44,7 +44,9 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "kindlecomicconverter" },
+    { name = "numpy" },
     { name = "pydantic" },
+    { name = "pymupdf-lite" },
     { name = "uvicorn" },
 ]
 
@@ -60,7 +62,9 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168" },
     { name = "httpx", specifier = ">=0.29" },
     { name = "kindlecomicconverter", git = "https://github.com/ciromattia/kcc.git?rev=3b971abe3ee29825cc4a2f17ac4e1d70f51e56bc" },
+    { name = "numpy", specifier = ">=2.5.5" },
     { name = "pydantic", specifier = ">=2.14" },
+    { name = "pymupdf-lite", specifier = ">=2.3" },
     { name = "uvicorn", specifier = ">=0.58" },
 ]
 

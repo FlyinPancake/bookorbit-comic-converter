@@ -597,6 +597,10 @@ progress:indeterminate::-moz-progress-bar {
   font-size: 1rem;
   font-weight: 600;
 }
+.library .hint {
+  max-width: 60ch;
+  margin: 16px var(--edge) 0;
+}
 .library main > ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -766,6 +770,16 @@ figcaption span {
 figcaption strong {
   font-weight: 750;
   white-space: nowrap;
+}
+figcaption .cut {
+  font-weight: 700;
+}
+figcaption .icon,
+.filmstrip li .icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+  vertical-align: -2px;
 }
 .original {
   overflow: hidden;
@@ -1158,6 +1172,9 @@ summary small {
 }
 .jobs li:last-child {
   border-bottom: 2px solid var(--ink);
+}
+.jobs .check {
+  margin-top: 14px;
 }
 .jobs .compact {
   margin: 16px 0 20px;

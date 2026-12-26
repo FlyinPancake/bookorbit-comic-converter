@@ -26,6 +26,7 @@ COMICS_KEPT = 10
 COMICS_BYTES_KEPT = 20 * 1024**3
 PREVIEWS_KEPT = 200
 BROWSER_FORMATS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp"}
+COMIC_FILES = (".cbz", ".cbr", ".pdf")
 SIGNATURES = (b"PK\x03\x04", b"Rar!\x1a\x07")
 ID_PATTERN = re.compile(r"^[0-9a-f]{16}$")
 
@@ -42,10 +43,15 @@ class NotEnoughSpace(Exception):
     pass
 
 
-def check_signature(path: Path) -> None:
+def check_signature(path: Path, name: str) -> None:
     with open(path, "rb") as file:
-        if not file.read(8).startswith(SIGNATURES):
-            raise NotAComic("This is not a CBZ or CBR file, despite its name.")
+        start = file.read(1024)
+    if name.lower().endswith(".pdf"):
+        # Some programs put other bytes before it, and PDF readers accept that.
+        if b"%PDF-" not in start:
+            raise NotAComic("This is not a PDF file, despite its name.")
+    elif not start.startswith(SIGNATURES):
+        raise NotAComic("This is not a CBZ or CBR file, despite its name.")
 
 
 def check_space(folder: Path, comic_bytes: int) -> None:
@@ -58,13 +64,13 @@ class Workers:
     """A process pool that starts again after a worker dies, for example when memory runs out."""
 
     def __init__(self, count: int):
-        self._count = count
+        self.count = count
         self._lock = threading.Lock()
         self._pool = self._start()
 
     def _start(self) -> ProcessPoolExecutor:
         context = multiprocessing.get_context("spawn")
-        return ProcessPoolExecutor(self._count, mp_context=context)
+        return ProcessPoolExecutor(self.count, mp_context=context)
 
     def run(self, name: str, *args):
         pool = self._pool
@@ -100,7 +106,7 @@ class ComicStore:
     def add(self, upload: Path, digest: str, name: str) -> dict:
         comic_id = digest[:16]
         folder = self.root / comic_id
-        check_signature(upload)
+        check_signature(upload, name)
         with self._open_lock:
             if (folder / "comic.json").exists():
                 os.utime(folder)
@@ -109,7 +115,7 @@ class ComicStore:
             try:
                 source = building / f"source{Path(name).suffix.lower()}"
                 os.replace(upload, source)
-                result = self.workers.run("extract", str(source), str(building / "pages"))
+                result = self.unpack(source, building / "pages")
                 comic = {"id": comic_id, "name": name, **result}
                 (building / "comic.json").write_text(json.dumps(comic))
                 for child in ("thumbs", "copies", "previews"):
@@ -120,6 +126,9 @@ class ComicStore:
                 shutil.rmtree(building, ignore_errors=True)
             _prune(self.root, COMICS_KEPT, COMICS_BYTES_KEPT)
         return comic
+
+    def unpack(self, source: Path, pages: Path) -> dict:
+        return self.workers.run("extract", str(source), str(pages), self.workers.count)
 
     def get(self, comic_id: str) -> dict:
         try:
@@ -172,10 +181,12 @@ class ComicStore:
             os.utime(folder)
             return json.loads((folder / "preview.json").read_text())
 
+        # Older versions of the app did not open PDFs, so their comics lack this field.
+        pdf = str(self.source(comic_id)) if self.get(comic_id).get("rendered") else None
         building = Path(tempfile.mkdtemp(dir=previews, prefix=".new-"))
         try:
             result = self.workers.run(
-                "render_preview", str(page), number == 1, settings, str(building)
+                "render_preview", str(page), number, settings, str(building), pdf
             )
             result["key"] = key
             (building / "preview.json").write_text(json.dumps(result))

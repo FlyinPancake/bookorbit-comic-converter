@@ -1,6 +1,6 @@
 # BookOrbit comic converter
 
-Shows how a CBZ or CBR will look on a Kobo Libra Colour after [KCC](https://github.com/ciromattia/kcc) converts it. You change the crop, spread and colour settings, compare each page with the original, and then convert the comic to a KEPUB.
+Shows how a CBZ, CBR or PDF will look on a Kobo Libra Colour after [KCC](https://github.com/ciromattia/kcc) converts it. You change the crop, spread and colour settings, compare each page with the original, and then convert the comic to a KEPUB.
 
 It can open comics from a [BookOrbit](https://github.com/bookorbit/bookorbit) library and add the KEPUB to the same book, so that BookOrbit syncs it to the Kobo. See [the plan](docs/plan.md) for what comes next.
 
@@ -22,7 +22,7 @@ The app has no login, so do not expose it without one in front.
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Address to listen on |
 | `PORT` | `8000` | Port to listen on |
-| `DATA_DIR` | `data` | Where opened and converted comics are kept. It holds the 10 most recently opened comics, up to 20 GB, and the last 20 conversions. It deletes older ones, except the latest file of a BookOrbit comic that was not added to its book yet. |
+| `DATA_DIR` | `data` | Where opened and converted comics are kept. It holds the 10 most recently opened comics, up to 20 GB, and the last 20 conversions. It deletes older ones, except the latest file of a BookOrbit comic that was not added to its book yet. It also holds the saved settings, and the list of files that the app added to BookOrbit. |
 | `CONVERT_WORKERS` | 8, or the CPU count if lower | Processes KCC uses for the comic it is converting |
 | `PREVIEW_WORKERS` | 4, or the CPU count if lower | Pages converted at the same time |
 
@@ -48,12 +48,34 @@ Without these settings, the app only opens files from your computer.
 | `BOOKORBIT_URL` | The address of BookOrbit, such as `https://books.example.com` |
 | `BOOKORBIT_API_KEY_FILE` | A file that contains the API key |
 | `BOOKORBIT_API_KEY` | The API key itself, if you do not use a file |
-| `BOOKORBIT_LIBRARY` | The name of the library to list. Without it, the app lists every library that the key can read and that has one folder per book. |
+| `BOOKORBIT_LIBRARY` | The names of the libraries to list, separated by commas, such as `Comics,Books`. Without it, the app lists every library that the key can read. It skips libraries that do not have one folder per book. |
 
-Limit the API key to the comics library, with read and write access and the permissions to download and upload books. The browser never receives the key.
+Limit the API key to these libraries, with read and write access and the permissions to download, upload and delete books. Without the permission to delete, everything works except replacing a KEPUB. The browser never receives the key.
 
-Settings for a BookOrbit comic are saved in `DATA_DIR` for its whole series, unless you choose "Only this comic". "Convert the series" converts every comic in the series that has no KEPUB or EPUB yet.
+### What it changes in BookOrbit
 
-The app changes BookOrbit only when you press "Add to BookOrbit" or "Convert and add to BookOrbit". It never changes or deletes a file there. If the book already has a KEPUB or EPUB, the app refuses, so delete that file in BookOrbit first.
+The app changes BookOrbit only when you press "Add to BookOrbit", "Replace in BookOrbit" or "Convert and add to BookOrbit".
+
+- If the book has no KEPUB or EPUB, the app adds the new KEPUB.
+- If the book has a KEPUB that this app added, the app uploads the new one, checks that BookOrbit has all of it, and then deletes the old one. BookOrbit keeps the reading position with the file, so it may be lost.
+- If the book has any other KEPUB or EPUB, the app refuses. Delete that file in BookOrbit first.
+
+It never changes or deletes the comic itself. If you delete `DATA_DIR`, the app no longer knows which files it added, so it will not replace them.
+
+### Settings of a series
+
+Settings for a BookOrbit comic are saved in `DATA_DIR` for its whole series, unless you choose "Only this comic". "Convert the series" converts every comic in the series that has no KEPUB or EPUB yet. It can also redo the comics that the app converted with other settings than the current ones. The library lists those under "Old settings".
+
+### PDFs
+
+The app cannot tell a comic from an ordinary PDF, so the library lists PDFs separately. It leaves out books that also have an EPUB or another e-book format. A PDF moves to the comics once you have added its KEPUB.
+
+KCC takes the images out of a PDF that has only one image on each page. It draws the pages of any other PDF, which takes longer.
+
+## Pages to check
+
+KCC sometimes crops too much. After a conversion, the app lists the pages where letters or drawings go on across the edge of the crop. A comic with such pages is not added to BookOrbit by itself, so that you can look at them first.
+
+The check compares the edges of the crop only. It does not notice when a page has nothing but one large drawing across the edge, or when the colours came out badly.
 
 It was written against BookOrbit 3.13.0.

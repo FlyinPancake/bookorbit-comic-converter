@@ -1,3 +1,4 @@
+import shutil
 import sqlite3
 import threading
 import time
@@ -37,12 +38,18 @@ def data(cbz, tmp_path_factory):
     return folder, [job["id"] for job in jobs]
 
 
+def forget_uploads(folder):
+    with sqlite3.connect(folder / "converter.db") as db:
+        db.execute("UPDATE jobs SET upload = NULL, upload_error = NULL, upload_file_id = NULL")
+        db.execute("DELETE FROM added_files")
+        db.execute("DELETE FROM saved_settings")
+    db.close()
+
+
 @pytest.fixture
 def connected(data, server):
     folder, _ = data
-    with sqlite3.connect(folder / "converter.db") as db:
-        db.execute("UPDATE jobs SET upload = NULL, upload_error = NULL, upload_file_id = NULL")
-    db.close()
+    forget_uploads(folder)
     with start(folder, server) as client:
         yield client
 
@@ -70,10 +77,106 @@ def test_adds_the_finished_file_to_its_book(connected, server, data):
     assert len(server.received) == 1
 
 
-def test_never_adds_a_second_kepub(connected, server, data):
+@pytest.mark.parametrize("kind", ["kepub", "epub"])
+def test_never_replaces_a_file_that_the_app_did_not_add(connected, server, data, kind):
+    server.files(2)[0]["format"] = kind
+    before = [*server.files(2)]
     job = upload(connected, data[1][1])
-    assert job["upload"] == "failed" and "already has a KEPUB" in job["upload_error"]
-    assert server.received == []
+    assert job["upload"] == "failed" and "this app did not add" in job["upload_error"]
+    assert (server.received, server.files(2)) == ([], before)
+
+
+def again(client, job_id):
+    """Stands for a new conversion of the same comic, with a file of another size."""
+    path = client.app.state.jobs.root / str(job_id) / "book.epub"
+    path.write_bytes(path.read_bytes() + b"\0")
+    client.app.state.jobs._db.execute(
+        "UPDATE jobs SET upload = NULL, upload_file_id = NULL, bytes = bytes + 1 WHERE id = ?",
+        (job_id,),
+    )
+
+
+def kepubs(server, number=1):
+    return [(f["id"], f["filename"]) for f in server.files(number) if f["format"] == "kepub"]
+
+
+def test_replaces_its_own_file_and_leaves_the_comic(connected, server, data):
+    job_id = data[1][0]
+    assert upload(connected, job_id)["replaced"] is False
+    for expected in ((901, "File (2).kepub"), (902, "File.kepub")):
+        again(connected, job_id)
+        server.requests.clear()
+        job = upload(connected, job_id)
+        assert (job["upload"], job["replaced"], job["upload_error"]) == ("done", True, None)
+        assert kepubs(server) == [expected]
+        assert [file["format"] for file in server.files(1)] == ["cbz", "kepub"]
+        written = [r for r in server.requests if not r.startswith("GET ")]
+        assert written == ["POST /books/1/files", f"DELETE /books/files/{expected[0] - 1}"]
+
+
+def test_a_key_that_may_not_delete_uploads_nothing(connected, server, data):
+    job_id = data[1][0]
+    upload(connected, job_id)
+    again(connected, job_id)
+    server.permissions.remove("library_delete_books")
+    job = upload(connected, job_id)
+    assert job["upload"] == "failed" and "may not delete files" in job["upload_error"]
+    assert len(server.received) == 1
+
+
+def test_the_old_file_stays_until_the_new_one_is_there(connected, server, data):
+    job_id = data[1][0]
+    upload(connected, job_id)
+    again(connected, job_id)
+    receive = server.receive
+
+    def store_only_a_part(*args):
+        response = receive(*args)
+        server.files(1)[-1]["sizeBytes"] -= 5
+        return response
+
+    server.receive = store_only_a_part
+    job = upload(connected, job_id)
+    assert job["upload"] == "failed" and "old one was not deleted" in job["upload_error"]
+    assert not any(request.startswith("DELETE") for request in server.requests)
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_a_failed_delete_can_be_tried_again(connected, server, data, deleted):
+    job_id = data[1][0]
+    upload(connected, job_id)
+    again(connected, job_id)
+    delete = server.delete
+
+    def lose_reply(file_id):
+        if deleted:
+            delete(file_id)
+        raise httpx.ReadTimeout("no answer")
+
+    server.delete = lose_reply
+    job = upload(connected, job_id)
+    if deleted:
+        assert (job["upload"], job["replaced"]) == ("done", True)
+    else:
+        assert "old one could not be deleted" in job["upload_error"]
+        assert [file_id for file_id, _ in kepubs(server)] == [900, 901]
+        server.delete = delete
+        assert upload(connected, job_id)["replaced"] is True
+    assert [file_id for file_id, _ in kepubs(server)] == [901]
+    assert len(server.received) == 2
+
+
+def test_an_interrupted_replacement_does_not_upload_twice(connected, server, data):
+    job_id = data[1][0]
+    upload(connected, job_id)
+    again(connected, job_id)
+    # The new file arrived, and the app stopped before it could note that.
+    size = len(connected.get(f"/api/jobs/{job_id}/file").content)
+    file = {"id": 950, "format": "kepub", "sizeBytes": size, "filename": "File (2).kepub"}
+    server.files(1).append(file)
+    assert upload(connected, job_id)["upload_file_id"] == 950
+    assert kepubs(server) == [(950, "File (2).kepub")]
+    assert len(server.received) == 1
 
 
 @pytest.mark.parametrize(
@@ -154,7 +257,7 @@ def test_only_comics_from_bookorbit_can_be_added(client, upload_file):
 
 @pytest.fixture
 def upload_file(client, cbz):
-    return client.post("/api/comics", params={"name": "a.cbz"}, content=cbz.read_bytes())
+    return client.post("/api/comics", params={"name": cbz.name}, content=cbz.read_bytes())
 
 
 def test_a_database_from_before_uploads_still_works(tmp_path, server):
@@ -174,3 +277,23 @@ def test_a_database_from_before_uploads_still_works(tmp_path, server):
         with start(tmp_path, server) as client:
             [job] = client.get("/api/jobs").json()
             assert (job["name"], job["book_id"], job["upload"]) == ("Old.cbz", None, None)
+            assert (job["to_check"], job["replaced"]) == ([], False)
+
+
+def test_files_added_by_the_first_version_can_be_replaced(data, server, tmp_path):
+    folder, [job_id, _] = data
+    shutil.copytree(folder, tmp_path, dirs_exist_ok=True)
+    forget_uploads(tmp_path)
+    with start(tmp_path, server) as client:
+        upload(client, job_id)
+    # That version kept the file's id only with the conversion.
+    with sqlite3.connect(tmp_path / "converter.db") as db:
+        db.execute("DROP TABLE added_files")
+    db.close()
+    with start(tmp_path, server) as client:
+        [comic] = [c for c in client.get("/api/library").json()["comics"] if c["book_id"] == 1]
+        assert comic["added_by_app"]
+        # Removing the conversion does not make the app forget the file.
+        assert client.delete(f"/api/jobs/{job_id}").status_code == 204
+        [comic] = [c for c in client.get("/api/library").json()["comics"] if c["book_id"] == 1]
+        assert comic["added_by_app"]

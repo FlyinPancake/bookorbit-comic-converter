@@ -8,6 +8,7 @@ import {
   type Preview,
 } from "./api";
 import { Dialog } from "./Dialog";
+import { Problem } from "./icons";
 
 /*
   Everything is drawn in units of the screen's height, so the original, which is as tall as the
@@ -74,6 +75,7 @@ export function Stage({
   const { size, stacked } = fit(area, originalWidth, deviceWidth, deviceHeight, devices);
 
   const crop = preview?.crop;
+  const cut = preview && new Intl.ListFormat("en").format(preview.cut);
   const original = originalUrl(comic.id, page);
 
   return (
@@ -124,8 +126,14 @@ export function Stage({
             <span>
               {source.damaged
                 ? "Cannot be read"
-                : `${source.width} × ${source.height}${crop ? ", shaded area is cropped" : ""}`}
+                : `${source.width} × ${source.height}${crop && !cut ? ", shaded area is cropped" : ""}`}
             </span>
+            {cut && (
+              <span className="cut">
+                <Problem />
+                Crop may cut something off at the {cut}
+              </span>
+            )}
           </figcaption>
         </figure>
 

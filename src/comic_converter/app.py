@@ -19,7 +19,15 @@ from .bookorbit import BookOrbit, BookOrbitError
 from .jobs import JobConflict, JobQueue
 from .saved import SavedSettings, Scope
 from .settings import ConversionSettings
-from .store import ComicStore, NotAComic, NotEnoughSpace, NotFound, Workers, check_space
+from .store import (
+    COMIC_FILES,
+    ComicStore,
+    NotAComic,
+    NotEnoughSpace,
+    NotFound,
+    Workers,
+    check_space,
+)
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +101,19 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
             raise HTTPException(404, "BookOrbit is not set up.")
         return bookorbit
 
+    def library_comics() -> list[dict]:
+        comics = library().comics()
+        converted = jobs().added.settings()
+        for comic in comics:
+            files = comic.pop("kobo_files")
+            wanted = saved().get(comic)["settings"]
+            comic["added_by_app"] = bool(files) and all(file in converted for file in files)
+            # Without saved settings there is nothing to compare with.
+            comic["outdated"] = bool(
+                comic["added_by_app"] and wanted and converted[max(files)] != wanted
+            )
+        return comics
+
     @app.exception_handler(NotFound)
     async def not_found(_request: Request, error: NotFound):
         return JSONResponse({"detail": str(error)}, 404)
@@ -134,8 +155,8 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     async def open_comic(request: Request, name: str = Query(max_length=255)):
         """Takes the file as the raw request body."""
         name = Path(name).name
-        if not name.lower().endswith((".cbz", ".cbr")):
-            raise HTTPException(415, "Choose a CBZ or CBR file.")
+        if not name.lower().endswith(COMIC_FILES):
+            raise HTTPException(415, "Choose a CBZ, CBR or PDF file.")
         digest = hashlib.sha256()
         size = 0
         upload = store().new_upload()
@@ -190,9 +211,12 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
 
     @app.get("/api/library")
     def list_library():
+        if not bookorbit:
+            return {"connected": False, "can_replace": False, "comics": []}
         return {
-            "connected": bookorbit is not None,
-            "comics": bookorbit.comics() if bookorbit else [],
+            "connected": True,
+            "can_replace": bookorbit.can_delete(),
+            "comics": library_comics(),
         }
 
     @app.get("/api/library/{book_id}/cover")
@@ -231,12 +255,17 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
 
     @app.post("/api/library/convert", status_code=201)
     def convert_books(new: NewLibraryJobs):
-        """Queues comics with their saved settings, except any that have a KEPUB or EPUB by now."""
-        wanted = set(new.book_ids)
+        """Queues comics with their saved settings.
+
+        It skips those that have a KEPUB or EPUB by now, unless it is this app's own and outdated.
+        """
+        chosen = set(new.book_ids)
+        wanted = [comic for comic in library_comics() if comic["book_id"] in chosen]
+        can_replace = any(comic["outdated"] for comic in wanted) and library().can_delete()
         books = [
             (comic, saved().get(comic)["settings"])
-            for comic in library().comics()
-            if comic["book_id"] in wanted and not comic["kobo_format"]
+            for comic in wanted
+            if not comic["kobo_format"] or (comic["outdated"] and can_replace)
         ]
         return jobs().add_books(books, new.add_when_done)
 

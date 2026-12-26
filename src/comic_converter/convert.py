@@ -2,7 +2,8 @@
 
     python -m comic_converter.convert SOURCE OUT_DIR TITLE SETTINGS_JSON
 
-It writes one JSON object per line to stdout: {"done": 3} as pages finish, or {"error": "..."}.
+It writes one JSON object per line to stdout: {"done": 3} as pages finish, with "check": 12 if the
+crop of that page cuts something off, or {"error": "..."}.
 Everything KCC prints goes to stderr. TMPDIR must be a folder of its own, because KCC starts by
 deleting the working folders of any other conversion it finds there.
 """
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from kindlecomicconverter import comic2ebook, shared
 
-from .kcc_worker import ComicError, kcc_options, remove_links
+from .kcc_worker import ComicError, convert_page, kcc_options, remove_links
 from .settings import ConversionSettings
 
 
@@ -35,7 +36,7 @@ def main() -> int:
     try:
         settings = ConversionSettings.model_validate_json(settings_json)
         kcc_options(settings)  # Refuses an unknown device with a readable message.
-        _patch_kcc(lambda done: report(done=done))
+        _patch_kcc(report)
         arguments = [*settings.kcc_args(), "--output", out_dir]
         if title:
             arguments.append(f"--title={title}")
@@ -53,17 +54,26 @@ def _stop_with_parent() -> None:
     os.killpg(os.getpgrp(), signal.SIGKILL)
 
 
-def _patch_kcc(on_page) -> None:
+def _patch_kcc(report) -> None:
     tick = comic2ebook.imgFileProcessingTick
+    convert_folder = comic2ebook.imgDirectoryProcessing
+    numbers = {}
     done = 0
 
-    def counting_tick(output):
+    def counting_tick(result):
         nonlocal done
-        tick(output)
+        tick(result["output"])
         done += 1
-        on_page(done)
+        report(done=done, **({"check": numbers[result["page"]]} if result["cut"] else {}))
 
+    def convert_numbered_folder(path, *args):
+        pages = (os.path.join(folder, name) for folder, _, names in os.walk(path) for name in names)
+        numbers.update((page, number) for number, page in enumerate(pages, 1))
+        return convert_folder(path, *args)
+
+    comic2ebook.imgFileProcessing = convert_page
     comic2ebook.imgFileProcessingTick = counting_tick
+    comic2ebook.imgDirectoryProcessing = convert_numbered_folder
 
     unpack = comic2ebook.getWorkFolder
 

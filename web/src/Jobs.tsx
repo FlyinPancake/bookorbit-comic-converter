@@ -8,8 +8,9 @@ import {
   getJobs,
   type Job,
   jobFileUrl,
-  removeJob,
+  type Library,
   type LibraryComic,
+  removeJob,
   type Settings,
   uploadJob,
   withoutExtension,
@@ -24,6 +25,10 @@ export interface JobList {
   jobs: Job[];
   /** The title in BookOrbit if there is one, because file names can be cryptic. */
   nameOf: (job: Job) => string;
+  /** The KEPUB or EPUB that the job's book has in BookOrbit already. */
+  existing: (job: Job) => "none" | "replaceable" | "not allowed" | "foreign";
+  /** Whether the API key may delete the files that this app replaces. */
+  canReplace: boolean;
   convert: (comic: Comic, settings: Settings) => Promise<void>;
   convertBooks: (books: number[], addWhenDone: boolean) => Promise<void>;
   cancel: (job: Job) => Promise<void>;
@@ -33,7 +38,7 @@ export interface JobList {
 
 /** The queue, newest first. It is fetched again every second while something is converting or uploading. */
 export function useJobs(
-  library: LibraryComic[] | undefined,
+  library: Library | undefined,
   onError: (message: string) => void,
 ): JobList {
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -61,10 +66,19 @@ export function useJobs(
     await refresh().catch(() => {});
   };
 
+  const canReplace = library?.can_replace ?? false;
+  const bookOf = (job: Job) => library?.comics.find((comic) => comic.book_id === job.book_id);
+
   return {
     jobs,
-    nameOf: (job) =>
-      library?.find((comic) => comic.book_id === job.book_id)?.title ?? withoutExtension(job.name),
+    nameOf: (job) => bookOf(job)?.title ?? withoutExtension(job.name),
+    existing: (job) => {
+      const book = bookOf(job);
+      if (!book?.kobo_format) return "none";
+      if (!book.added_by_app) return "foreign";
+      return canReplace ? "replaceable" : "not allowed";
+    },
+    canReplace,
     convert: (comic, settings) => run(addJob(comic.id, settings)),
     convertBooks: (books, addWhenDone) => run(convertBooks(books, addWhenDone)),
     cancel: (job) => run(cancelJob(job.id)),
@@ -73,22 +87,31 @@ export function useJobs(
   };
 }
 
+const jobsOf = (list: JobList, comic: Comic) =>
+  list.jobs.filter(
+    (job) => job.comic_id === comic.id || (comic.book && job.book_id === comic.book.book_id),
+  );
+
+export const latestJob = (list: JobList, comic: Comic) => jobsOf(list, comic)[0];
+
 export function ConvertBar({
   comic,
   settings,
   library,
   list,
+  onRefreshLibrary,
+  onCheck,
 }: {
   comic: Comic;
   settings: Settings;
   library: LibraryComic[];
   list: JobList;
+  onRefreshLibrary: () => Promise<void>;
+  /** Shows the pages where the crop may cut something off. */
+  onCheck: () => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const jobs = list.jobs.filter(
-    (job) =>
-      job.comic_id === comic.id || (comic.book && job.book_id === comic.book.book_id),
-  );
+  const jobs = jobsOf(list, comic);
   const latest = jobs[0];
   const damaged = comic.pages.findIndex((page) => page.damaged) + 1;
   const alreadyQueued = jobs.some(
@@ -107,6 +130,13 @@ export function ConvertBar({
           <JobFiles job={latest} />
         </div>
       )}
+      {!!latest?.to_check.length && (
+        <button type="button" onClick={onCheck}>
+          {latest.to_check.length === 1
+            ? "Look at the page to check"
+            : `Look at the ${latest.to_check.length} pages to check`}
+        </button>
+      )}
       {outdated && <small>You changed the settings after this conversion.</small>}
       {latest && canAdd(latest) && <AddButton job={latest} list={list} primary={finished} />}
       {!alreadyQueued && (
@@ -123,7 +153,7 @@ export function ConvertBar({
           {latest?.status === "done" ? "Convert again" : "Convert comic"}
         </button>
       )}
-      <ConvertSeries comic={comic} library={library} list={list} />
+      <ConvertSeries comic={comic} library={library} list={list} onRefresh={onRefreshLibrary} />
       {damaged > 0 && <small>Page {damaged} is damaged, so KCC cannot convert this comic.</small>}
     </section>
   );
@@ -216,6 +246,15 @@ function JobStatus({ job, list }: { job: Job; list: JobList }) {
       {isActive(job) && job.add_when_done && (
         <small>It will be added to BookOrbit when it is done.</small>
       )}
+      {job.to_check.length > 0 && (
+        <p>
+          <Problem />
+          <span>
+            The crop may cut something off on {pageList(job.to_check)}.
+            {job.add_when_done && !job.upload && " So it was not added to BookOrbit yet."}
+          </span>
+        </p>
+      )}
       {job.upload === "running" && (
         <>
           <p>
@@ -237,8 +276,14 @@ function JobStatus({ job, list }: { job: Job; list: JobList }) {
       {job.upload === "done" && (
         <p>
           <Done />
-          <span>Added to BookOrbit</span>
+          <span>{job.replaced ? "Replaced the KEPUB in BookOrbit" : "Added to BookOrbit"}</span>
         </p>
+      )}
+      {job.replaced && (
+        <small>
+          If your Kobo still shows the old version after a sync, remove the download there and
+          download it again.
+        </small>
       )}
     </div>
   );
@@ -257,7 +302,7 @@ const CancelButton = ({ job, list }: { job: Job; list: JobList }) => (
 const canAdd = (job: Job) =>
   job.status === "done" && !!job.book_id && job.upload !== "running" && job.upload !== "done";
 
-const AddButton = ({
+function AddButton({
   job,
   list,
   primary = false,
@@ -265,15 +310,55 @@ const AddButton = ({
   job: Job;
   list: JobList;
   primary?: boolean;
-}) => (
-  <button
-    type="button"
-    className={primary ? "primary" : undefined}
-    onClick={() => list.upload(job)}
-  >
-    {job.upload === "failed" ? "Try adding again" : "Add to BookOrbit"}
-  </button>
-);
+}) {
+  const existing = list.existing(job);
+  if (existing === "foreign") {
+    return (
+      <small>
+        BookOrbit already has a file for the Kobo that this app did not add. Delete that file in
+        BookOrbit if you want to add this one.
+      </small>
+    );
+  }
+  if (existing === "not allowed") {
+    return (
+      <small>
+        This app cannot replace the KEPUB in BookOrbit, because its API key may not delete files.
+      </small>
+    );
+  }
+  const replaces = existing === "replaceable";
+  return (
+    <>
+      <button
+        type="button"
+        className={primary ? "primary" : undefined}
+        onClick={() => list.upload(job)}
+      >
+        {job.upload === "failed"
+          ? "Try again"
+          : replaces
+            ? "Replace in BookOrbit"
+            : "Add to BookOrbit"}
+      </button>
+      {replaces && (
+        <small>
+          This deletes the KEPUB from the earlier conversion. BookOrbit may lose your reading
+          position in it.
+        </small>
+      )}
+    </>
+  );
+}
+
+const PAGES_NAMED = 6;
+
+/** Such as "page 4", "pages 4 and 9", or "pages 1, 2, 3, 4, 5, 6, and 20 more". */
+function pageList(pages: number[]) {
+  const names = pages.slice(0, PAGES_NAMED).map(String);
+  if (pages.length > PAGES_NAMED) names.push(`${pages.length - PAGES_NAMED} more`);
+  return `${pages.length === 1 ? "page" : "pages"} ${new Intl.ListFormat("en").format(names)}`;
+}
 
 function JobFiles({ job, children }: { job: Job; children?: ReactNode }) {
   if (job.status !== "done") return null;

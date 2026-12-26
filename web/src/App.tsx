@@ -31,7 +31,7 @@ export function App() {
   const [libraryError, setLibraryError] = useState("");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const jobs = useJobs(library?.comics, setError);
+  const jobs = useJobs(library, setError);
   const picker = useRef<HTMLInputElement>(null);
   // Counts what was opened, so that a comic that was cancelled does not appear after all.
   const attempt = useRef(0);
@@ -150,7 +150,7 @@ export function App() {
         <input
           ref={picker}
           type="file"
-          accept=".cbz,.cbr"
+          accept=".cbz,.cbr,.pdf"
           hidden
           onChange={(event) => {
             openFile(event.target.files?.[0]);
@@ -164,6 +164,7 @@ export function App() {
               comic={comic}
               options={options}
               library={library?.comics ?? []}
+              onRefreshLibrary={refreshLibrary}
               jobs={jobs}
               onError={setError}
               onOpenFile={pick}
@@ -219,7 +220,7 @@ function Welcome({ jobs, onOpenFile }: { jobs: JobList; onOpenFile?: () => void 
       <div>
         <h1>See a comic on your Kobo before you convert it</h1>
         <p>
-          Open a CBZ or CBR, adjust how its pages are cropped and split, and compare each page
+          Open a CBZ, CBR or PDF, adjust how its pages are cropped and split, and compare each page
           with the original.
         </p>
         <button type="button" className="primary" onClick={onOpenFile} disabled={!onOpenFile}>

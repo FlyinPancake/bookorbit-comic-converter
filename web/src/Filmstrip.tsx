@@ -1,39 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { type Comic, thumbnailUrl } from "./api";
-import { Back, Forward, Pin } from "./icons";
+import { Back, Forward, Pin, Problem } from "./icons";
+
+/** Which pages the strip shows. The arrow buttons and keys step through the same pages. */
+export type Shown = "all" | "pinned" | "toCheck";
 
 export function Filmstrip({
   comic,
   page,
+  pages,
+  previous,
+  next,
+  shown,
   pinned,
+  toCheck,
+  onShow,
   onSelect,
   onTogglePin,
 }: {
   comic: Comic;
   page: number;
+  pages: number[];
+  previous?: number;
+  next?: number;
+  shown: Shown;
   pinned: number[];
+  toCheck: number[];
+  onShow: (shown: Shown) => void;
   onSelect: (page: number) => void;
   onTogglePin: () => void;
 }) {
-  const [onlyPinned, setOnlyPinned] = useState(false);
   const strip = useRef<HTMLOListElement>(null);
-  const showPinned = onlyPinned && pinned.length > 0;
-  const pages = showPinned ? pinned : comic.pages.map((_, index) => index + 1);
   const isPinned = pinned.includes(page);
 
   useEffect(() => {
     strip.current
       ?.querySelector("[aria-current]")
       ?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [page, showPinned]);
+  }, [page, shown]);
 
   return (
     <nav className="filmstrip" aria-label="Pages">
       <div className="page-bar">
         <button
           type="button"
-          onClick={() => onSelect(page - 1)}
-          disabled={page === 1}
+          onClick={() => onSelect(previous!)}
+          disabled={!previous}
           aria-label="Previous page"
           title="Previous page (left arrow key)"
         >
@@ -44,8 +56,8 @@ export function Filmstrip({
         </span>
         <button
           type="button"
-          onClick={() => onSelect(page + 1)}
-          disabled={page === comic.pages.length}
+          onClick={() => onSelect(next!)}
+          disabled={!next}
           aria-label="Next page"
           title="Next page (right arrow key)"
         >
@@ -64,22 +76,37 @@ export function Filmstrip({
           <label className="check">
             <input
               type="checkbox"
-              checked={onlyPinned}
-              onChange={(event) => setOnlyPinned(event.target.checked)}
+              checked={shown === "pinned"}
+              onChange={(event) => onShow(event.target.checked ? "pinned" : "all")}
             />
             Show only pinned ({pinned.length})
+          </label>
+        )}
+        {toCheck.length > 0 && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={shown === "toCheck"}
+              onChange={(event) => onShow(event.target.checked ? "toCheck" : "all")}
+            />
+            Show only pages to check ({toCheck.length})
           </label>
         )}
       </div>
       <ol ref={strip}>
         {pages.map((number) => {
           const { width, height, damaged } = comic.pages[number - 1]!;
+          const label = [
+            `Page ${number}`,
+            pinned.includes(number) && "pinned",
+            toCheck.includes(number) && "to check",
+          ];
           return (
             <li key={number}>
               <button
                 type="button"
                 aria-current={number === page || undefined}
-                aria-label={`Page ${number}${pinned.includes(number) ? ", pinned" : ""}`}
+                aria-label={label.filter(Boolean).join(", ")}
                 data-pinned={pinned.includes(number) || undefined}
                 style={{ aspectRatio: damaged ? "2 / 3" : `${width} / ${height}` }}
                 onClick={() => onSelect(number)}
@@ -90,7 +117,10 @@ export function Filmstrip({
                   <img src={thumbnailUrl(comic.id, number)} alt="" loading="lazy" />
                 )}
               </button>
-              <span aria-hidden="true">{number}</span>
+              <span aria-hidden="true">
+                {toCheck.includes(number) && <Problem />}
+                {number}
+              </span>
             </li>
           );
         })}

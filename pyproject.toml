@@ -8,7 +8,9 @@ dependencies = [
   "fastapi>=0.168",
   "httpx>=0.29",
   "kindlecomicconverter",
+  "numpy>=2.5.5",
   "pydantic>=2.14",
+  "pymupdf-lite>=2.3",
   "uvicorn>=0.58",
 ]
 

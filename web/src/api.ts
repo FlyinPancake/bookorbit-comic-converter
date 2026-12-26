@@ -58,15 +58,21 @@ export interface LibraryComic {
   title: string;
   series_id: number | null;
   series: string | null;
-  format: "cbz" | "cbr";
+  format: "cbz" | "cbr" | "pdf";
   bytes: number | null;
   /** The format that BookOrbit can already send to a Kobo. */
   kobo_format: "kepub" | "epub" | null;
+  /** Whether this app added that file. It never replaces any other. */
+  added_by_app: boolean;
+  /** Whether that file was converted with settings other than the saved ones. */
+  outdated: boolean;
   cover_version: string | null;
 }
 
 export interface Library {
   connected: boolean;
+  /** Whether the API key may delete the files that this app replaces. */
+  can_replace: boolean;
   comics: LibraryComic[];
 }
 
@@ -90,6 +96,8 @@ export interface Preview {
   key: string;
   outputs: Output[];
   crop: Crop | null;
+  /** The sides where the crop runs through letters or drawings. */
+  cut: (keyof Crop)[];
 }
 
 export interface Job {
@@ -112,6 +120,10 @@ export interface Job {
   upload_error: string | null;
   add_when_done: boolean;
   uploaded_bytes: number;
+  /** Whether the upload replaced an earlier KEPUB. */
+  replaced: boolean;
+  /** The pages where the crop may cut something off. */
+  to_check: number[];
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -157,7 +169,11 @@ export const openComic = (file: File) =>
     body: file,
   });
 
-export const getLibrary = () => request<Library>("/api/library");
+export async function getLibrary() {
+  // Which comics are outdated depends on the saved settings.
+  await flushSaves();
+  return request<Library>("/api/library");
+}
 
 export async function openBook(comic: LibraryComic) {
   await flushSaves();
@@ -229,4 +245,4 @@ export const comicTitle = (comic: Comic) =>
     ? [comic.series, comic.number && `#${comic.number}`].filter(Boolean).join(" ")
     : withoutExtension(comic.name));
 
-export const withoutExtension = (name: string) => name.replace(/\.cb[zr]$/i, "");
+export const withoutExtension = (name: string) => name.replace(/\.(cb[zr]|pdf)$/i, "");

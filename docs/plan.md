@@ -6,11 +6,9 @@ BookOrbit's Kobo sync sends only EPUB and KEPUB files. CBZ, CBR and PDF comics n
 
 ## Scope of the first version
 
-- Sources: CBZ and CBR from the comics library, which is `book_per_folder`.
+- Sources: CBZ, CBR and PDF from libraries that are `book_per_folder`.
 - Output: KEPUB for the Kobo Libra Colour (1264 × 1680). The device is a setting, but only this one is tested.
 - One user on a home network. The app has no login of its own, so it must sit behind the reverse proxy's authentication.
-
-PDF comics come later, see [PDF comics](#pdf-comics).
 
 Not included: Kindle formats, webtoon mode, panel-by-panel reading, editing metadata, and changes to BookOrbit itself. Webtoon mode is out because KCC stitches pages together there, so a page cannot be previewed on its own.
 
@@ -37,7 +35,7 @@ The app uses the API for everything and does not mount the comics folder. BookOr
 2. Download a source file into a local cache with a size limit.
 3. Upload the result to the same book.
 
-The key needs read and write access, the download and upload permissions, and access to the comics library only. Its owner needs editor access to that library. Replacing an earlier conversion also needs the delete permission. The app must only delete file ids it recorded as its own uploads, never an original.
+The key needs read and write access, the download and upload permissions, and access to the listed libraries only. Its owner needs editor access to them. Replacing an earlier conversion also needs the delete permission. The app only deletes file ids that it recorded as its own uploads, never an original. The table `added_files` holds them with their settings, because old jobs are removed.
 
 All BookOrbit calls live in one module, because an update may change the API.
 
@@ -67,7 +65,20 @@ KCC keeps its options in a module-level global, so each conversion runs in its o
 
 KCC leaves a coloured first page uncropped, and with chapter folders it takes the first page of whichever folder the file system lists first. The app sorts the folders, so it is always the first page of the first chapter, as in the preview.
 
-SQLite stores settings and jobs. A job records the source file hash, the settings, the KCC version and the uploaded file id. A book is outdated when its source hash or settings no longer match its last job.
+SQLite stores settings, jobs and added files. A book is outdated when the saved settings differ from those of the KEPUB that the app added. A changed source file does not count, because BookOrbit rewrites a CBZ when its metadata changes.
+
+### Pages to check
+
+KCC crops at most a tenth of the page from each side, so the size of the crop says little about whether it went wrong. The app instead looks along each edge of the crop. It flags a page if at least three separate marks are drawn on both sides of an edge and go on for at least 0.5% of the page. The paper colour is the most common one in the part that was cut off.
+
+Measured on a trade paperback of 187 pages and two scanned books of 131 and 132 pages:
+
+| Crop strength | Pages flagged |
+| --- | --- |
+| 1, the default | 0, 0 and 0 |
+| 2 | 5, 8 and 10 |
+
+Ten of the pages flagged at strength 2 were looked at. Nine lost a part of a letter or drawing, and one lost only a strip of coloured background. The rule misses a single large drawing across the edge.
 
 ### Stack
 
@@ -96,31 +107,31 @@ Add the job queue, progress, cancelling, and a download of the finished file.
 
 Done when: a downloaded file reads correctly on the Kobo, and a broken archive gives a readable error without stopping the queue.
 
-### 3. BookOrbit (built, except replacing a KEPUB)
+### 3. BookOrbit (built)
 
 Browse the library, open a book in the preview, and upload the result.
 
 The first real upload was checked on 2026-12-26. BookOrbit made the KEPUB the primary file, returned the same bytes on download, and left the CBZ unchanged.
 
-Replacing an earlier KEPUB is not built. The app refuses to add a second one. A key that can delete files would let it replace its own uploads, whose file ids it records in the jobs table.
+Converting a comic again replaces the KEPUB that the app added before. BookOrbit refuses two files with the same name in one book, so the names alternate between `Name.kepub` and `Name (2).kepub`. The app uploads the new file, checks its size in BookOrbit, records it, and only then deletes the old one. This was checked on 2026-12-26 against a local BookOrbit 3.13.0: the new file became the primary one, and the comic did not change. Whether the Kobo then downloads the new version was not checked.
 
 The BookOrbit server rewrites a CBZ when its metadata changes, which changes the file's hash. So the app downloads that version again, but keeps the settings and pins under the book's id.
 
 Done when: a comic goes from BookOrbit through the preview to the Kobo without touching a file by hand, and converting it again leaves one KEPUB on the book.
 
-### 4. Series (built, except outdated books)
+### 4. Series (built)
 
 Save settings per series and queue every book that is not converted.
 
 A queued book is downloaded when its turn comes, into the job's own folder. So a long series does not push out the comics that are open for a preview.
 
-Queueing outdated books needs a way to replace a KEPUB, see milestone 3.
+"Convert the series" can also redo the books that were converted with other settings. A book with pages to check is converted, but not added by itself.
 
 Done when: volume 2 converts with the settings chosen for volume 1.
 
-### 5. Deployment
+### 5. Deployment (done)
 
-The image is built. The homelab stack runs it with 4 conversion processes, 2 preview processes and 2 GB of memory. The stack is in the `homelab-iac` repository, behind the Authentik login.
+The homelab stack runs it with 4 conversion processes, 2 preview processes and 2 GB of memory. The stack is in the `homelab-iac` repository, behind the Authentik login.
 
 Done when: a comic goes from BookOrbit to the Kobo through the deployed app.
 
@@ -128,15 +139,12 @@ Done when: a comic goes from BookOrbit to the Kobo through the deployed app.
 
 - **API changes.** Test the BookOrbit module against each new version before updating the server.
 - **Memory on upload.** BookOrbit writes uploads to `/tmp` first, and the homelab stack mounts that as tmpfs. A large file uses that much RAM for a moment.
-- **Reconversion.** The new file should be uploaded before the old one is deleted, so the book is never without a KEPUB. Check that BookOrbit then picks the new file and sends it to the Kobo again.
+- **Reconversion.** BookOrbit offers a book to the Kobo again when its file changes, but it cannot make the Kobo drop a copy that it already has. The app says what to do in that case.
 - **Native support.** BookOrbit may add CBZ support ([issue 764](https://github.com/bookorbit/bookorbit/issues/764)). The preview and CBR support would still be useful.
 
 ## PDF comics
 
-The PDF comics are in the Books library, mixed in with ordinary books. They are left out until the CBZ and CBR path works. To settle then:
-
-- How the app tells a PDF comic from an ordinary PDF. Options are a BookOrbit collection or tag, picking books by hand, or moving the comics to the comics library.
-- Whether the Books library is also `book_per_folder`. If not, the KEPUB cannot be added to the same book.
-- Preview accuracy. KCC decides once per PDF whether to extract the embedded images or render the pages, so the preview must make that decision for the whole file. The render size also depends on the cropping setting.
-
-To keep this possible, page reading sits behind one interface, with an archive reader as its first implementation.
+- **Telling comics from other PDFs.** The library lists PDFs separately, and you pick the comics by hand. Books that also have an EPUB are left out. A PDF counts as a comic once the app has added its KEPUB.
+- **Preview accuracy.** KCC decides once per PDF whether to take out the images or draw the pages. The size of a drawn page depends on the device and the cropping setting. So the app notes the decision when it opens a PDF, and lets KCC draw the page again for each preview. `tests/test_parity.py` covers both kinds.
+- **Speed.** With 4 CPUs, 2 GB of memory and 2 preview processes, a scan of 132 pages opened in 3 s and converted in 12 s. The same scan with a text layer has to be drawn. It opened in 22 s and converted in 21 s, with a peak of 1.6 GB. Twice as many pages did not need more memory.
+- **Limit.** If KCC takes out the images, it skips pages without one. Such a page is normally blank.

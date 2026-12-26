@@ -1,5 +1,6 @@
 import zipfile
 
+import pymupdf
 import pytest
 
 from comic_converter.store import _prune
@@ -169,3 +170,42 @@ def test_prune_keeps_the_most_recent_folders(tmp_path):
 
 def test_health(client):
     assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_opens_both_kinds_of_pdf(upload, scanned_pdf, drawn_pdf):
+    scan, drawn = upload(scanned_pdf).json(), upload(drawn_pdf).json()
+    assert (scan["rendered"], len(scan["pages"])) == (False, 4)
+    assert (scan["pages"][0]["width"], scan["pages"][2]["width"]) == (1400, 2800)
+    assert (drawn["rendered"], len(drawn["pages"])) == (True, 7)
+
+
+def test_the_crop_of_a_drawn_pdf_fits_the_page_that_is_shown(client, upload, drawn_pdf):
+    """KCC draws the page smaller for these settings than for the page that was opened."""
+    comic = upload(drawn_pdf).json()
+    page = comic["pages"][1]
+    url = f"/api/comics/{comic['id']}/pages/2/preview"
+    crops = [
+        client.post(url, json={"device": device, "crop": "margins"}).json()["crop"]
+        for device in ("KoLC", "KoC")
+    ]
+    for crop in crops:
+        # The panel starts at 60 of 420 points from the left, and 80 of 595 from the top.
+        assert crop["left"] / page["width"] < 60 / 420 + 0.01
+        assert crop["right"] / page["width"] > 300 / 420 - 0.01
+    assert abs(crops[0]["right"] - crops[1]["right"]) < page["width"] * 0.02
+
+
+def test_pdfs_that_cannot_be_read_are_explained(upload, drawn_pdf, tmp_path):
+    with pymupdf.open(drawn_pdf) as document:
+        document.save(
+            tmp_path / "locked.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret"
+        )
+    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.7\n" + b"nothing" * 50)
+    (tmp_path / "page.pdf").write_bytes(b"<html>")
+    for name, code, message in (
+        ("locked.pdf", 422, "needs a password"),
+        ("broken.pdf", 422, "damaged"),
+        ("page.pdf", 415, "not a PDF file"),
+    ):
+        response = upload(tmp_path / name)
+        assert (response.status_code, message in response.json()["detail"]) == (code, True), name

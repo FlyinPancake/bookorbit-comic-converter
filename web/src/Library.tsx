@@ -24,10 +24,21 @@ export function LibraryPage({
   onOpenFile: () => void;
   onRetry: () => void;
 }) {
-  const [show, setShow] = useState<"all" | "unconverted">("all");
-  const comics = library?.comics ?? [];
+  const [show, setShow] = useState<keyof typeof groups>("all");
+  // A PDF may be an ordinary book. It counts as a comic once this app has converted it.
+  const isComic = (comic: LibraryComic) => comic.format !== "pdf" || comic.added_by_app;
+  const listed = library?.comics ?? [];
+  const comics = listed.filter(isComic);
   const unconverted = comics.filter((comic) => !comic.kobo_format);
-  const shown = show === "all" ? comics : unconverted;
+  const groups = {
+    all: comics,
+    unconverted,
+    outdated: comics.filter((comic) => comic.outdated),
+    pdfs: listed.filter((comic) => !isComic(comic)),
+  };
+  // The last comic of a group may have left it.
+  const group = groups[show].length || show === "unconverted" ? show : "all";
+  const shown = groups[group];
   // The page takes the colour of the comic that was pointed at last.
   const [pointed, setPointed] = useState<LibraryComic>();
   const colourful = [pointed, ...unconverted, ...comics].find((comic) => comic?.cover_version);
@@ -69,9 +80,9 @@ export function LibraryPage({
               ))}
             </ul>
           </>
-        ) : comics.length === 0 ? (
+        ) : listed.length === 0 ? (
           <p className="message">
-            BookOrbit has no CBZ or CBR comics in a library with one folder per book.
+            BookOrbit has no CBZ, CBR or PDF files in a library with one folder per book.
           </p>
         ) : (
           <>
@@ -103,33 +114,49 @@ export function LibraryPage({
             <fieldset className="filter">
               <legend className="hidden">Show</legend>
               <div className="choices">
-                <label>
-                  <input
-                    type="radio"
-                    name="show"
-                    checked={show === "all"}
-                    onChange={() => setShow("all")}
-                  />
-                  <span>All {comics.length}</span>
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="show"
-                    checked={show === "unconverted"}
-                    onChange={() => setShow("unconverted")}
-                  />
-                  <span>Not converted {unconverted.length}</span>
-                </label>
+                {(Object.keys(groups) as (keyof typeof groups)[])
+                  .filter((name) => groups[name].length || name === "all" || name === "unconverted")
+                  .map((name) => (
+                    <label key={name}>
+                      <input
+                        type="radio"
+                        name="show"
+                        checked={group === name}
+                        onChange={() => setShow(name)}
+                      />
+                      <span>
+                        {GROUPS[name]} {groups[name].length}
+                      </span>
+                    </label>
+                  ))}
               </div>
             </fieldset>
-            {shown.length === 0 && <p className="message">Every comic has been converted.</p>}
+            {group === "outdated" && (
+              <p className="hint">
+                Their settings changed after they were converted. Open one to convert it again, or
+                to convert its series again.
+              </p>
+            )}
+            {group === "pdfs" && (
+              <p className="hint">
+                These may be comics or ordinary books. The app cannot tell, so open the ones that
+                are comics. A PDF moves to your comics once you have converted and added it.
+              </p>
+            )}
+            {shown.length === 0 && (
+              <p className="message">
+                {group === "all" ? "There are no comics yet." : "Every comic has been converted."}
+              </p>
+            )}
             <ul>
               {shown.map((comic) => (
                 <li key={comic.book_id}>
                   <button type="button" className="book" {...actions(comic)}>
                     <Cover key={comic.cover_version} comic={comic} />
-                    <span className="state" data-done={comic.kobo_format ?? undefined}>
+                    <span
+                      className="state"
+                      data-done={(!comic.outdated && comic.kobo_format) || undefined}
+                    >
                       {describe(comic, jobs) ?? "Not converted"}
                     </span>
                     <strong title={comic.title}>{comic.title}</strong>
@@ -150,6 +177,13 @@ export function LibraryPage({
   );
 }
 
+const GROUPS = {
+  all: "All",
+  unconverted: "Not converted",
+  outdated: "Old settings",
+  pdfs: "PDFs",
+};
+
 const file = (comic: LibraryComic) =>
   comic.format.toUpperCase() + (comic.bytes ? `, ${fileSize(comic.bytes)}` : "");
 
@@ -161,6 +195,11 @@ function describe(comic: LibraryComic, { jobs }: JobList): ReactNode {
     return job.pages_done > 0 ? `Converted ${job.pages_done} of ${job.pages}` : "Converting";
   }
   if (job?.upload === "running") return "Adding to BookOrbit";
+  if (job?.upload === "failed" && comic.added_by_app) return <Failed>Could not be replaced</Failed>;
+  if (job?.status === "done" && !job.upload && job.to_check.length) {
+    return <Failed>Has pages to check</Failed>;
+  }
+  if (comic.outdated) return "Has old settings";
   if (comic.kobo_format) {
     return (
       <>

@@ -21,6 +21,7 @@ class FakeBookOrbit:
         self.requests: list[str] = []
         self.received: list[tuple[int, str, bytes]] = []
         self.failure: int | Exception | None = None
+        self.permissions = ["library_download", "library_upload", "library_delete_books"]
         self.libraries = [
             {"id": 5, "name": "Comics", "organizationMode": "book_per_folder"},
             {"id": 6, "name": "Loose", "organizationMode": "book_per_file"},
@@ -29,6 +30,7 @@ class FakeBookOrbit:
             self.book(1, "Not converted", ["cbz"]),
             self.book(2, "Converted", ["kepub", "cbr"]),
             self.book(3, "Only a PDF", ["pdf"]),
+            self.book(5, "An ordinary book", ["epub", "pdf"]),
             self.book(4, "Missing from disk", ["cbz"], status="missing"),
         ]
 
@@ -54,9 +56,34 @@ class FakeBookOrbit:
         content = rest.rsplit(b"\r\n--", 1)[0]
         name = re.search(rb'filename="(.*?)"', head)[1].decode()
         self.received.append((number, name, content))
-        file = {"id": 900, "format": name.rsplit(".")[-1], "sizeBytes": len(content)}
-        next(b for b in self.books if b["id"] == number)["files"].append(file)
+        files = self.files(number)
+        # BookOrbit refuses a name that the book already has.
+        if name in {self.filename(file) for file in files}:
+            return httpx.Response(409, json={"message": f"A file named {name} already exists"})
+        file = {
+            "id": 899 + len(self.received),
+            "format": name.rsplit(".")[-1],
+            "sizeBytes": len(content),
+            "filename": name,
+        }
+        files.append(file)
         return httpx.Response(201, json={**file, "role": "primary"})
+
+    def delete(self, file_id: int) -> httpx.Response:
+        if "library_delete_books" not in self.permissions:
+            return httpx.Response(403)
+        for book in self.books:
+            for file in book["files"]:
+                if file["id"] == file_id:
+                    book["files"].remove(file)
+                    return httpx.Response(204)
+        return httpx.Response(404)
+
+    def files(self, number: int) -> list[dict]:
+        return next(book["files"] for book in self.books if book["id"] == number)
+
+    def filename(self, file: dict) -> str:
+        return file.get("filename") or f"File.{file['format']}"
 
     def download(self) -> httpx.Response:
         return httpx.Response(200, content=self.comic)
@@ -70,6 +97,8 @@ class FakeBookOrbit:
         if self.failure:
             return httpx.Response(self.failure)
         match path.strip("/").split("/"):
+            case ["auth", "me"]:
+                return httpx.Response(200, json={"permissions": self.permissions})
             case ["libraries"]:
                 return httpx.Response(200, json=self.libraries)
             case ["libraries", "5", "books"]:
@@ -77,6 +106,8 @@ class FakeBookOrbit:
                 start = page["page"] * page["size"]
                 items = self.books[start : start + page["size"]]
                 return httpx.Response(200, json={"items": items, "total": len(self.books)})
+            case ["books", "files", file_id] if request.method == "DELETE":
+                return self.delete(int(file_id))
             case ["books", "files", _file, "download"]:
                 return self.download()
             case ["books", _book, "thumbnail"]:
@@ -89,7 +120,7 @@ class FakeBookOrbit:
                 book = next(b for b in self.books if b["id"] == int(number))
                 digest = hashlib.md5(self.comic).hexdigest()
                 files = [
-                    {**file, "filename": f"File.{file['format']}", "fileHash": digest}
+                    {**file, "filename": self.filename(file), "fileHash": digest}
                     for file in book["files"]
                 ]
                 return httpx.Response(200, json={**book, "files": files})
@@ -112,8 +143,10 @@ def test_lists_only_comics_that_can_be_converted_in_place(connected, server):
     library = connected.get("/api/library").json()
     assert library["connected"] is True
     listed = [(comic["title"], comic["kobo_format"]) for comic in library["comics"]]
-    assert listed == [("Not converted", None), ("Converted", "kepub")]
-    assert [comic["cover_version"] for comic in library["comics"]] == ["v1", None]
+    assert listed == [("Not converted", None), ("Converted", "kepub"), ("Only a PDF", None)]
+    assert [comic["cover_version"] for comic in library["comics"]] == ["v1", None, "v1"]
+    # Nothing was converted by this app yet, so it may not replace the KEPUB of the second book.
+    assert not any(comic["added_by_app"] or comic["outdated"] for comic in library["comics"])
     assert "POST /libraries/6/books" not in server.requests
 
 
@@ -122,14 +155,16 @@ def test_reads_every_page_of_a_large_library(connected, server):
     assert len(connected.get("/api/library").json()["comics"]) == 401
 
 
-def test_can_be_limited_to_one_library(server):
+def test_can_be_limited_to_some_libraries(server):
     def comics(name):
         return BookOrbit("http://b", KEY, name, httpx.MockTransport(server)).comics()
 
     server.libraries.append({"id": 9, "name": "Books", "organizationMode": "book_per_folder"})
-    assert len(comics("Comics")) == 2
+    assert len(comics("Comics")) == 3
     with pytest.raises(Exception, match="no library called Nope"):
-        comics("Nope")
+        comics("Comics, Nope")
+    with pytest.raises(AssertionError, match="libraries/9/books"):
+        comics("Comics, Books")
 
 
 def test_opens_a_book_and_downloads_each_version_once(connected, server, cbz, tmp_path):
@@ -198,7 +233,8 @@ def test_a_download_that_is_not_a_comic_is_refused(connected, server):
 
 
 def test_works_without_bookorbit(client):
-    assert client.get("/api/library").json() == {"connected": False, "comics": []}
+    library = {"connected": False, "can_replace": False, "comics": []}
+    assert client.get("/api/library").json() == library
     assert client.post("/api/library/1/open").status_code == 404
 
 

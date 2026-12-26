@@ -5,6 +5,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
@@ -66,6 +67,33 @@ def cbr(page_files, tmp_path_factory) -> Path:
     files = [str(file) for file in page_files.iterdir()]
     subprocess.run(["rar", "a", "-ep", "-idq", str(path), *files], check=True)
     assert path.read_bytes().startswith(b"Rar!")
+    return path
+
+
+@pytest.fixture(scope="session")
+def scanned_pdf(page_files, tmp_path_factory) -> Path:
+    """One image per page and nothing else, so KCC takes the images out."""
+    path = tmp_path_factory.mktemp("scan") / "Scan.pdf"
+    with pymupdf.open() as document:
+        for name in ("page 1.jpg", "page 2.jpg", "page 3.png", "page 10.jpg"):
+            with Image.open(page_files / name) as image:
+                page = document.new_page(width=image.width / 4, height=image.height / 4)
+            page.insert_image(page.rect, filename=page_files / name)
+        document.save(path)
+    return path
+
+
+@pytest.fixture(scope="session")
+def drawn_pdf(tmp_path_factory) -> Path:
+    """Text and shapes, so KCC draws the pages. There are more pages than processes."""
+    path = tmp_path_factory.mktemp("drawn") / "Drawn.pdf"
+    with pymupdf.open() as document:
+        for number in range(1, 8):
+            page = document.new_page(width=842 if number == 4 else 420, height=595)
+            page.draw_rect((60, 80, 300, 400), color=(0, 0, 0), fill=(0.2, 0.1 * number, 0.7))
+            page.insert_text((70, 450), f"This is page {number}", fontsize=20)
+            page.insert_text((200, 580), str(number), fontsize=9)
+        document.save(path)
     return path
 
 
