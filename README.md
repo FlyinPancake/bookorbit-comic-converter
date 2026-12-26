@@ -88,3 +88,9 @@ You need [mise](https://mise.jdx.dev/getting-started.html) and the `7z` command.
 | `mise run check` | Runs the linters and tests. The CBR tests are skipped without the `rar` command. |
 
 Pushing a tag such as `v0.1.0` publishes the image to `ghcr.io`. [The plan](docs/plan.md) explains the design and what comes next.
+
+## License
+
+[AGPL-3.0](LICENSE). You may use, change and share the app. If you share a changed version, or let others use it over a network, you must offer them its source code under the same license.
+
+The app uses [PyMuPDF](https://github.com/pymupdf/PyMuPDF), which is under the AGPL, and [KCC](https://github.com/ciromattia/kcc), which is under the ISC license. The comics in the screenshots belong to their owners and are not covered by this license.
