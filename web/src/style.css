@@ -140,6 +140,93 @@ small {
   fill: var(--key);
 }
 
+/* The BookOrbit library */
+.library {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 0 24px 48px;
+}
+.library > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 0 18px;
+}
+.library h1 {
+  flex: 1 1 14rem;
+  font-size: 1.7rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.library .message {
+  padding: 40px 0;
+  font-size: 1.07rem;
+}
+.library .message button {
+  margin-top: 16px;
+}
+.library .filter {
+  width: fit-content;
+}
+.library .filter span {
+  padding: 6px 14px;
+}
+.library > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 28px 22px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.library li button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.library li button:hover {
+  background: none;
+}
+.library li button:hover .book-cover {
+  outline: 4px solid var(--pencil);
+}
+.library li button > span:not(.book-cover) {
+  display: block;
+  font-size: 0.87rem;
+}
+.library li strong {
+  display: block;
+  margin-top: 9px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.library .state[data-converted] {
+  font-weight: 650;
+}
+.book-cover {
+  display: block;
+  aspect-ratio: 2 / 3;
+  background: var(--paper);
+}
+.book-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* The studio */
 .studio {
   height: 100dvh;
@@ -617,6 +704,19 @@ summary {
   font-weight: 650;
   text-align: center;
   overflow-wrap: anywhere;
+}
+
+.cover progress {
+  width: min(420px, 80vw);
+  height: 10px;
+  margin: 18px 0 0;
+  accent-color: var(--focus);
+}
+.cover .detail {
+  margin-top: 8px;
+  font-size: 1rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 800px) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   type Comic,
   getPreview,
@@ -18,23 +18,34 @@ export function Studio({
   comic,
   options,
   jobs,
-  onOpenAnother,
+  onOpenFile,
+  onLibrary,
 }: {
   comic: Comic;
   options: Options;
   jobs: JobList;
-  onOpenAnother: () => void;
+  onOpenFile: () => void;
+  /** Missing when BookOrbit is not set up. */
+  onLibrary?: () => void;
 }) {
   const defaults = useMemo(
     () => ({ ...options.defaults, right_to_left: comic.right_to_left }),
     [options, comic],
   );
-  const [settings, setSettings] = useStored<Settings>(`settings:${comic.id}`, defaults);
-  const [pinned, setPinned] = useStored<number[]>(`pinned:${comic.id}`, []);
+  // BookOrbit rewrites a CBZ when its metadata changes, which gives the comic a new id.
+  const owner = comic.book ? `book:${comic.book.book_id}` : comic.id;
+  const [settings, setSettings] = useStored<Settings>(`settings:${owner}`, defaults);
+  const [pinned, setPinned] = useStored<number[]>(`pinned:${owner}`, []);
   const [page, setPage] = useState(1);
   const { preview, error, busy } = usePreview(comic, page, settings);
   const device =
     options.devices.find((candidate) => candidate.id === settings.device) ?? options.devices[0]!;
+
+  // The library may have been scrolled down. The braces matter: newer browsers return a promise
+  // from scrollTo, and React would call it as the cleanup function.
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   const togglePin = () =>
     setPinned((pins) =>
@@ -57,18 +68,27 @@ export function Studio({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const title = comic.series
-    ? [comic.series, comic.number && `#${comic.number}`].filter(Boolean).join(" ")
-    : comic.name;
+  const title =
+    comic.book?.title ??
+    (comic.series
+      ? [comic.series, comic.number && `#${comic.number}`].filter(Boolean).join(" ")
+      : comic.name);
 
   return (
     <div className="studio">
       <header>
+        {onLibrary && (
+          <button type="button" onClick={onLibrary}>
+            Library
+          </button>
+        )}
         <h1 title={comic.name}>{title}</h1>
         <JobsButton list={jobs} />
-        <button type="button" onClick={onOpenAnother}>
-          Open another comic
-        </button>
+        {!onLibrary && (
+          <button type="button" onClick={onOpenFile}>
+            Open another comic
+          </button>
+        )}
       </header>
       <Stage
         comic={comic}
@@ -82,7 +102,7 @@ export function Studio({
       <Filmstrip
         comic={comic}
         page={page}
-        pinned={pinned}
+        pinned={pinned.filter((pin) => pin <= comic.pages.length)}
         onSelect={setPage}
         onTogglePin={togglePin}
       />

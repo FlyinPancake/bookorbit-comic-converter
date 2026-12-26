@@ -23,12 +23,18 @@ from pathlib import Path
 from .settings import ConversionSettings
 
 COMICS_KEPT = 10
+COMICS_BYTES_KEPT = 20 * 1024**3
 PREVIEWS_KEPT = 200
 BROWSER_FORMATS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp"}
+SIGNATURES = (b"PK\x03\x04", b"Rar!\x1a\x07")
 ID_PATTERN = re.compile(r"^[0-9a-f]{16}$")
 
 
 class NotFound(Exception):
+    pass
+
+
+class NotAComic(Exception):
     pass
 
 
@@ -78,6 +84,9 @@ class ComicStore:
     def add(self, upload: Path, digest: str, name: str) -> dict:
         comic_id = digest[:16]
         folder = self.root / comic_id
+        with open(upload, "rb") as file:
+            if not file.read(8).startswith(SIGNATURES):
+                raise NotAComic("This is not a CBZ or CBR file, despite its name.")
         with self._open_lock:
             if (folder / "comic.json").exists():
                 os.utime(folder)
@@ -95,7 +104,7 @@ class ComicStore:
                 os.replace(building, folder)
             finally:
                 shutil.rmtree(building, ignore_errors=True)
-            _prune(self.root, COMICS_KEPT)
+            _prune(self.root, COMICS_KEPT, COMICS_BYTES_KEPT)
         return comic
 
     def get(self, comic_id: str) -> dict:
@@ -103,6 +112,28 @@ class ComicStore:
             return json.loads((self._folder(comic_id) / "comic.json").read_text())
         except FileNotFoundError as error:
             raise NotFound("This comic is no longer open. Open the file again.") from error
+
+    def set_book(self, comic_id: str, book: dict) -> dict:
+        """Notes which BookOrbit book this comic came from."""
+        with self._open_lock:
+            comic = {**self.get(comic_id), "book": book}
+            path = self._folder(comic_id) / "comic.json"
+            partial = path.with_name(".comic.json")
+            partial.write_text(json.dumps(comic))
+            os.replace(partial, path)
+        return comic
+
+    def find_book(self, book: dict) -> dict | None:
+        """The comic opened from this exact version of a BookOrbit file, if it is still here."""
+        version = ("file_id", "file_hash", "bytes")
+        for path in self.root.glob("[!.]*/comic.json"):
+            comic = json.loads(path.read_text())
+            known = comic.get("book")
+            if known and all(known[field] == book[field] for field in version):
+                os.utime(path.parent)
+                # The title can change in BookOrbit without a change to the file.
+                return comic if known == book else self.set_book(comic["id"], book)
+        return None
 
     def source(self, comic_id: str) -> Path:
         [source] = self._folder(comic_id).glob("source.*")
@@ -173,9 +204,14 @@ class ComicStore:
         return path
 
 
-def _prune(folder: Path, keep: int) -> None:
+def _prune(folder: Path, keep: int, keep_bytes: int | None = None) -> None:
     """Deletes the least recently used folders. Names with a dot are still being written."""
     entries = [entry for entry in folder.iterdir() if not entry.name.startswith(".")]
     entries.sort(key=lambda entry: entry.stat().st_mtime, reverse=True)
-    for entry in entries[keep:]:
-        shutil.rmtree(entry, ignore_errors=True)
+    size = 0
+    for index, entry in enumerate(entries):
+        if keep_bytes is not None:
+            size += sum(file.stat().st_size for file in entry.rglob("*") if file.is_file())
+        # The newest one always stays, however large it is, because it was only just opened.
+        if index >= keep or (index > 0 and keep_bytes is not None and size > keep_bytes):
+            shutil.rmtree(entry, ignore_errors=True)

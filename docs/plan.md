@@ -78,13 +78,11 @@ SQLite stores settings and jobs. A job records the source file hash, the setting
 
 ## Milestones
 
-### 0. Device test, before writing the app
+### 0. Device test (done)
 
-Convert one real comic with the KCC command line and add it to a BookOrbit book by hand. Sync it to the Libra Colour twice, once uploaded as `.kepub` and once as `.epub`.
+A real comic was converted, added to its book in BookOrbit as `.kepub`, and read on the Libra Colour. It reads well, and the reading position shows up in BookOrbit. So the app uploads `.kepub`, which BookOrbit sends to the Kobo unchanged.
 
-This decides the upload extension. KCC names its output `.kepub.epub`, but the pages contain no KoboSpan markers, which BookOrbit uses for exact progress sync. As `.kepub`, BookOrbit sends the file unchanged. As `.epub`, it runs its own KEPUB conversion first, up to a default limit of 100 MB.
-
-Done when: pages fill the screen, colour and spreads look right, and we know which extension syncs progress better.
+The `.epub` route was not tested. BookOrbit would run its own KEPUB conversion on it first, up to a default limit of 100 MB.
 
 ### 1. Preview (built)
 
@@ -92,15 +90,17 @@ Open a local CBZ or CBR, change settings, and compare pages.
 
 Done when: previews match the full conversion for both formats, and a setting change shows up within about a second on the server.
 
-### 2. Conversion (built, not yet read on the Kobo)
+### 2. Conversion (built)
 
 Add the job queue, progress, cancelling, and a download of the finished file.
 
 Done when: a downloaded file reads correctly on the Kobo, and a broken archive gives a readable error without stopping the queue.
 
-### 3. BookOrbit
+### 3. BookOrbit (browsing built)
 
-Browse the library, open a book in the preview, and upload the result.
+Browse the library, open a book in the preview, and upload the result. The upload is not built yet.
+
+The BookOrbit server rewrites a CBZ when its metadata changes, which changes the file's hash. So the app downloads that version again, but keeps the settings and pins under the book's id.
 
 Done when: a comic goes from BookOrbit through the preview to the Kobo without touching a file by hand, and converting it again leaves one KEPUB on the book.
 

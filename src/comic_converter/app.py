@@ -1,6 +1,9 @@
 import hashlib
 import logging
 import os
+import shutil
+import threading
+from collections import defaultdict
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,18 +12,18 @@ from typing import Literal
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .bookorbit import BookOrbit, BookOrbitError
 from .jobs import JobConflict, JobQueue
 from .settings import ConversionSettings
-from .store import ComicStore, NotFound, Workers
+from .store import ComicStore, NotAComic, NotFound, Workers
 
 log = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 2 * 1024**3
-SIGNATURES = (b"PK\x03\x04", b"Rar!\x1a\x07")
 # A comic id and a preview key are both hashes of the content, so these files never change.
 IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
 WEB_DIR = Path(__file__).parents[2] / "web" / "dist"
@@ -31,10 +34,13 @@ class NewJob(BaseModel):
     settings: ConversionSettings
 
 
-def create_app(data_dir: Path | None = None) -> FastAPI:
+def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None) -> FastAPI:
     data_dir = data_dir or Path(os.environ.get("DATA_DIR", "data"))
     worker_count = int(os.environ.get("PREVIEW_WORKERS", min(4, os.cpu_count() or 1)))
     convert_count = int(os.environ.get("CONVERT_WORKERS", min(8, os.cpu_count() or 1)))
+    bookorbit = bookorbit or BookOrbit.from_environment()
+    downloaded: dict[int, int] = {}
+    book_locks: defaultdict[int, threading.Lock] = defaultdict(threading.Lock)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -44,6 +50,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         yield
         app.state.jobs.close()
         app.state.workers.close()
+        if bookorbit:
+            bookorbit.close()
 
     app = FastAPI(title="Comic converter", lifespan=lifespan)
 
@@ -53,9 +61,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def jobs() -> JobQueue:
         return app.state.jobs
 
+    def library() -> BookOrbit:
+        if not bookorbit:
+            raise HTTPException(404, "BookOrbit is not set up.")
+        return bookorbit
+
     @app.exception_handler(NotFound)
     async def not_found(_request: Request, error: NotFound):
         return JSONResponse({"detail": str(error)}, 404)
+
+    @app.exception_handler(NotAComic)
+    async def not_a_comic(_request: Request, error: NotAComic):
+        return JSONResponse({"detail": str(error)}, 415)
+
+    @app.exception_handler(BookOrbitError)
+    async def bookorbit_failed(_request: Request, error: BookOrbitError):
+        return JSONResponse({"detail": str(error)}, 502)
 
     @app.exception_handler(JobConflict)
     async def job_conflict(_request: Request, error: JobConflict):
@@ -81,7 +102,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(415, "Choose a CBZ or CBR file.")
         digest = hashlib.sha256()
         size = 0
-        start = b""
         upload = store().new_upload()
         path = Path(upload.name)
         try:
@@ -90,12 +110,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     size += len(chunk)
                     if size > MAX_UPLOAD_BYTES:
                         raise HTTPException(413, "This file is larger than 2 GB.")
-                    if len(start) < 8:
-                        start += chunk[:8]
                     digest.update(chunk)
                     await run_in_threadpool(upload.write, chunk)
-            if not start.startswith(SIGNATURES):
-                raise HTTPException(415, "This is not a CBZ or CBR file, despite its name.")
             return await run_in_threadpool(_run, store().add, path, digest.hexdigest(), name)
         finally:
             path.unlink(missing_ok=True)
@@ -119,6 +135,48 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/comics/{comic_id}/previews/{key}/{index}")
     def preview_file(comic_id: str, key: str, index: int):
         return FileResponse(store().preview_file(comic_id, key, index), headers=IMMUTABLE)
+
+    @app.get("/api/library")
+    def list_library():
+        return {
+            "connected": bookorbit is not None,
+            "comics": bookorbit.comics() if bookorbit else [],
+        }
+
+    @app.get("/api/library/{book_id}/cover")
+    def cover(book_id: int):
+        """The page adds the cover's version to the address, so a new cover is fetched again."""
+        return Response(library().cover(book_id), media_type="image/jpeg", headers=IMMUTABLE)
+
+    @app.post("/api/library/{book_id}/open")
+    def open_book(book_id: int):
+        # Opening a book twice, for example after a reload, waits for the first download.
+        with book_locks[book_id]:
+            book = library().source(book_id)
+            known = store().find_book(book)
+            if known:
+                return known
+            if shutil.disk_usage(data_dir).free < 3 * book["bytes"]:
+                raise HTTPException(507, "There is not enough disk space to open this comic.")
+            upload = store().new_upload()
+            path = Path(upload.name)
+            try:
+                downloaded[book_id] = 0
+                with upload:
+                    library().download(
+                        book["file_id"], upload, lambda size: downloaded.update({book_id: size})
+                    )
+                with open(path, "rb") as file:
+                    digest = hashlib.file_digest(file, "sha256").hexdigest()
+                comic = _run(store().add, path, digest, book["name"])
+                return store().set_book(comic["id"], book)
+            finally:
+                downloaded.pop(book_id, None)
+                path.unlink(missing_ok=True)
+
+    @app.get("/api/library/{book_id}/download")
+    def download_progress(book_id: int):
+        return {"bytes": downloaded.get(book_id)}
 
     @app.get("/api/jobs")
     def list_jobs():
@@ -154,7 +212,7 @@ def _run(task, *args):
     """Turns a problem with the comic into a readable response."""
     try:
         return task(*args)
-    except NotFound, BrokenProcessPool:
+    except NotFound, NotAComic, BrokenProcessPool:
         raise
     except Exception as error:
         # Matched by name, because importing the class would load KCC into the web process.

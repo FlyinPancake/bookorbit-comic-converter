@@ -2,7 +2,7 @@
 
 Shows how a CBZ or CBR will look on a Kobo Libra Colour after [KCC](https://github.com/ciromattia/kcc) converts it. You change the crop, spread and colour settings, compare each page with the original, and then convert the comic to a KEPUB.
 
-It cannot connect to BookOrbit yet, so you download the result and add it yourself. See [the plan](docs/plan.md).
+It can list the comics in a [BookOrbit](https://github.com/bookorbit/bookorbit) library and open them from there. It cannot upload yet, so you download the result and add it to the book yourself. See [the plan](docs/plan.md).
 
 ## Run it
 
@@ -22,6 +22,21 @@ The app has no login, so do not expose it without one in front.
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Address to listen on |
 | `PORT` | `8000` | Port to listen on |
-| `DATA_DIR` | `data` | Where opened and converted comics are kept. It holds the 10 most recently opened comics and the last 20 conversions, and deletes older ones. |
+| `DATA_DIR` | `data` | Where opened and converted comics are kept. It holds the 10 most recently opened comics, up to 20 GB, and the last 20 conversions. It deletes older ones. |
 | `CONVERT_WORKERS` | 8, or the CPU count if lower | Processes KCC uses for the comic it is converting |
 | `PREVIEW_WORKERS` | 4, or the CPU count if lower | Pages converted at the same time |
+
+## Connect it to BookOrbit
+
+Without these settings, the app only opens files from your computer.
+
+| Variable | Meaning |
+| --- | --- |
+| `BOOKORBIT_URL` | The address of BookOrbit, such as `https://books.example.com` |
+| `BOOKORBIT_API_KEY_FILE` | A file that contains the API key |
+| `BOOKORBIT_API_KEY` | The API key itself, if you do not use a file |
+| `BOOKORBIT_LIBRARY` | The name of the library to list. Without it, the app lists every library that the key can read and that has one folder per book. |
+
+Limit the API key to the comics library and give it the permission to download books. The browser never receives the key.
+
+The app only reads from BookOrbit. It was written against version 3.13.0.

@@ -6,6 +6,7 @@ description = "Preview and tune comic conversions for a Kobo before adding them 
 requires-python = ">=3.14"
 dependencies = [
   "fastapi>=0.168",
+  "httpx>=0.29",
   "kindlecomicconverter",
   "pydantic>=2.14",
   "uvicorn>=0.58",
@@ -15,7 +16,7 @@ dependencies = [
 comic-converter = "comic_converter.app:main"
 
 [dependency-groups]
-dev = ["httpx>=0.29", "pytest>=9.2", "pytest-xdist>=3.8", "ruff>=0.17"]
+dev = ["pytest>=9.2", "pytest-xdist>=3.8", "ruff>=0.17"]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.13"]

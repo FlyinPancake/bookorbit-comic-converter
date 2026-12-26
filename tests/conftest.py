@@ -1,3 +1,4 @@
+import os
 import random
 import shutil
 import subprocess
@@ -66,6 +67,13 @@ def cbr(page_files, tmp_path_factory) -> Path:
     subprocess.run(["rar", "a", "-ep", "-idq", str(path), *files], check=True)
     assert path.read_bytes().startswith(b"Rar!")
     return path
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_real_bookorbit():
+    """A developer may have these set for their own server."""
+    for name in ("BOOKORBIT_URL", "BOOKORBIT_API_KEY", "BOOKORBIT_API_KEY_FILE"):
+        os.environ.pop(name, None)
 
 
 @pytest.fixture(scope="session")

@@ -38,6 +38,24 @@ export interface Comic {
   number: string | null;
   right_to_left: boolean;
   pages: Page[];
+  /** Set when the comic was opened from BookOrbit. */
+  book?: { book_id: number; title: string };
+}
+
+export interface LibraryComic {
+  book_id: number;
+  title: string;
+  series: string | null;
+  format: "cbz" | "cbr";
+  bytes: number | null;
+  /** The format that BookOrbit can already send to a Kobo. */
+  kobo_format: "kepub" | "epub" | null;
+  cover_version: string | null;
+}
+
+export interface Library {
+  connected: boolean;
+  comics: LibraryComic[];
 }
 
 export interface Output {
@@ -102,6 +120,17 @@ export const openComic = (file: File) =>
     method: "POST",
     body: file,
   });
+
+export const getLibrary = () => request<Library>("/api/library");
+
+export const openBook = (comic: LibraryComic) =>
+  request<Comic>(`/api/library/${comic.book_id}/open`, { method: "POST" });
+
+export const getDownloaded = (book: number) =>
+  request<{ bytes: number | null }>(`/api/library/${book}/download`);
+
+export const coverUrl = (comic: LibraryComic) =>
+  `/api/library/${comic.book_id}/cover?v=${encodeURIComponent(comic.cover_version ?? "")}`;
 
 export const getPreview = (
   comic: string,
