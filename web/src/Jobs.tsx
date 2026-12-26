@@ -28,6 +28,8 @@ export interface JobList {
   nameOf: (job: Job) => string;
   /** The KEPUB or EPUB that the job's book has in BookOrbit already. */
   existing: (job: Job) => "none" | "replaceable" | "not allowed" | "foreign";
+  /** Opens the job's comic. Missing when there is nothing left to open. */
+  opener: (job: Job) => (() => void) | undefined;
   /** Whether the API key may delete the files that this app replaces. */
   canReplace: boolean;
   convert: (comic: Comic, settings: Settings) => Promise<void>;
@@ -42,7 +44,7 @@ export interface JobList {
 export function useJobs(
   library: Library | undefined,
   onError: (message: string) => void,
-): JobList {
+): Omit<JobList, "opener"> {
   const [jobs, setJobs] = useState<Job[]>([]);
   const active = jobs.some((job) => isActive(job) || job.upload === "running");
 
@@ -205,7 +207,7 @@ function JobGroup({ title, jobs, list }: { title: string; jobs: Job[]; list: Job
       <ul>
         {jobs.map((job) => (
           <li key={job.id} className="job">
-            <strong>{list.nameOf(job)}</strong>
+            <JobName job={job} list={list} />
             <JobStatus job={job} list={list} />
             {isActive(job) ? (
               <CancelButton job={job} list={list} />
@@ -225,6 +227,29 @@ function JobGroup({ title, jobs, list }: { title: string; jobs: Job[]; list: Job
         ))}
       </ul>
     </section>
+  );
+}
+
+function JobName({ job, list }: { job: Job; list: JobList }) {
+  const open = list.opener(job);
+  return (
+    <strong>
+      {open ? (
+        <button
+          type="button"
+          className="link"
+          onClick={(event) => {
+            // The page behind the dialog cannot be used while the comic opens.
+            event.currentTarget.closest("dialog")!.close();
+            open();
+          }}
+        >
+          {list.nameOf(job)}
+        </button>
+      ) : (
+        list.nameOf(job)
+      )}
+    </strong>
   );
 }
 

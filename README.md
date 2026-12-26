@@ -76,6 +76,8 @@ These filters show comics by their state:
 - "Old settings": the settings changed after the conversion.
 - "Needs a look": a conversion or upload failed, or there are pages to check.
 
+In the list of conversions, press a title to open its comic.
+
 ### Settings of a series
 
 Settings for a BookOrbit comic are saved in `DATA_DIR` for its whole series, unless you choose "Only this comic". "Convert the series" converts every comic in the series that has no KEPUB or EPUB yet. It can also redo the comics that the app converted with other settings than the current ones. The library lists those under "Old settings".

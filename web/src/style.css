@@ -885,6 +885,10 @@ figcaption .icon,
   background: var(--paper);
   view-transition-name: opened-cover;
 }
+/* While another comic opens, its cover has the name. */
+[inert] .original {
+  view-transition-name: none;
+}
 .enlarge {
   display: block;
   width: 100%;
@@ -1163,6 +1167,22 @@ summary small {
   font-size: 1.07rem;
   font-weight: 750;
   overflow-wrap: anywhere;
+}
+.job .link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  font-weight: inherit;
+  text-align: start;
+  text-decoration: underline 2px;
+  text-underline-offset: 3px;
+}
+.job .link::before {
+  content: none;
+}
+.job .link:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--ink);
 }
 .job-status {
   grid-column: 1;

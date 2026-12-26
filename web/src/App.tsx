@@ -5,6 +5,7 @@ import {
   getComic,
   getLibrary,
   getOptions,
+  type Job,
   type Library,
   type LibraryComic,
   openBook,
@@ -33,7 +34,7 @@ export function App() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState(everything);
   const [dragging, setDragging] = useState(false);
-  const jobs = useJobs(library, setError);
+  const queue = useJobs(library, setError);
   const picker = useRef<HTMLInputElement>(null);
   // Counts what was opened, so that a comic that was cancelled does not appear after all.
   const attempt = useRef(0);
@@ -84,7 +85,7 @@ export function App() {
   // Coming back from a comic also checks for changes in BookOrbit.
   // So does each file that was added, because its comic then has a KEPUB.
   const atHome = !comic;
-  const added = jobs.jobs.filter((job) => job.upload === "done").length;
+  const added = queue.jobs.filter((job) => job.upload === "done").length;
   useEffect(() => {
     if (atHome || added) void refreshLibrary();
   }, [atHome, added, refreshLibrary]);
@@ -129,6 +130,19 @@ export function App() {
   const openFile = (file: File | undefined) => {
     if (file && !opening) void open(file.name, () => openComic(file));
   };
+
+  const opener = (job: Job) => {
+    const book = library?.comics.find((other) => other.book_id === job.book_id);
+    if (!book && !job.comic_id) return undefined;
+    return () => {
+      // Opening it again would go back to its first page.
+      if (comic && (comic.id === job.comic_id || (book && comic.book?.book_id === book.book_id)))
+        return;
+      const load = () => (book ? openBook(book) : getComic(job.comic_id));
+      void open(queue.nameOf(job), load, book);
+    };
+  };
+  const jobs: JobList = { ...queue, opener };
 
   const pick = () => picker.current?.click();
 
