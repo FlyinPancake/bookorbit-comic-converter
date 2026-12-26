@@ -126,19 +126,33 @@ class BookOrbit:
         """Whether the API key may delete files, which replacing a KEPUB needs."""
         return bool(DELETE_PERMISSIONS & set(self._json("GET", "/auth/me")["permissions"]))
 
+    def other_kobo_files(self, book_id: int, added: set[int]) -> list[dict]:
+        """The files for the Kobo that are not in `added`, the files that this app added."""
+        return [
+            {
+                "id": file["id"],
+                "name": file["filename"] or f"{book_id}.{file['format']}",
+                "bytes": file["sizeBytes"] or 0,
+            }
+            for file in self._files(book_id)
+            if file["format"] in KOBO_FORMATS and not _is_own(file, added)
+        ]
+
     def add_kepub(
         self,
         book_id: int,
         stem: str,
         file: BinaryIO,
         added: set[int],
+        confirmed: set[int],
         last_try: int | None,
         on_added: Callable[[int], None],
     ) -> bool:
         """Adds a file to a book. Returns whether it replaced an earlier one.
 
-        `added` are the files that this app added to the book before. Only those are deleted, and
-        only once the new file is there. `on_added` gets the id of the new file before that.
+        `added` are the files that this app added to the book before. `confirmed` are other files
+        that the user agreed to delete. Only those two are deleted, and only once the new file is
+        there. `on_added` gets the id of the new file before that.
         `last_try` is the file that an earlier try added, if it failed later on.
         """
         size = os.fstat(file.fileno()).st_size
@@ -147,22 +161,23 @@ class BookOrbit:
         for other in files:
             if other["format"] not in KOBO_FORMATS:
                 continue
-            # An earlier try may have arrived just before the app stopped or lost the connection.
-            unknown = other["id"] not in added
-            if other["id"] == last_try or (unknown and other["sizeBytes"] == size):
+            if other["id"] == last_try:
                 arrived = other["id"]
-            elif unknown or other["format"] != "kepub":
+            elif other["id"] in confirmed or _is_own(other, added):
+                old.append(other["id"])
+            elif other["id"] not in added and other["sizeBytes"] == size:
+                # An earlier try arrived just before the app stopped or lost the connection.
+                arrived = other["id"]
+            else:
                 kind = "a KEPUB" if other["format"] == "kepub" else "an EPUB"
                 raise BookOrbitError(
-                    f"This book already has {kind} that this app did not add. "
-                    "Delete that file in BookOrbit, then try again."
+                    f"This book already has {kind} that this app did not add, so nothing was "
+                    "changed."
                 )
-            else:
-                old.append(other["id"])
         if old and not self.can_delete():
             raise BookOrbitError(
-                "The API key may not delete files, so the KEPUB from the earlier conversion "
-                "cannot be replaced. Use a key with the permission to delete books."
+                "The API key may not delete files, so the file that the book already has cannot "
+                "be replaced. Use a key with the permission to delete books."
             )
 
         if arrived is None:
@@ -258,6 +273,10 @@ def _free_name(stem: str, files: list[dict]) -> str:
     while name.lower() in taken:
         name, number = f"{stem} ({number}).kepub", number + 1
     return name
+
+
+def _is_own(file: dict, added: set[int]) -> bool:
+    return file["id"] in added and file["format"] == "kepub"
 
 
 def _refusal(response: httpx.Response) -> str:

@@ -1,6 +1,7 @@
 """The files that this app added to BookOrbit, in DATA_DIR/converter.db.
 
-Only these files may be replaced. The list outlives the jobs, which are removed after a while.
+The app replaces any other file only if the user confirms it. The list outlives the jobs, which are
+removed after a while.
 """
 
 import sqlite3

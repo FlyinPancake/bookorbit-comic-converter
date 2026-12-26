@@ -54,13 +54,13 @@ Limit the API key to these libraries, with read and write access and the permiss
 
 ### What it changes in BookOrbit
 
-The app changes BookOrbit only when you press "Add to BookOrbit", "Replace in BookOrbit" or "Convert and add to BookOrbit".
+The app changes BookOrbit only when you press "Add to BookOrbit", "Replace in BookOrbit" or "Convert and add to BookOrbit", or when you confirm "Replace anyway".
 
 - If the book has no KEPUB or EPUB, the app adds the new KEPUB.
 - If the book has a KEPUB that this app added, the app uploads the new one, checks that BookOrbit has all of it, and then deletes the old one. BookOrbit keeps the reading position with the file, so it may be lost.
-- If the book has any other KEPUB or EPUB, the app refuses. Delete that file in BookOrbit first.
+- If the book has any other KEPUB or EPUB, the app refuses until you press "Replace anyway". It then names the files that it would delete and asks you to confirm. BookOrbit deletes them from its disk, and the app cannot bring them back. "Convert the series" never replaces such files.
 
-It never changes or deletes the comic itself. If you delete `DATA_DIR`, the app no longer knows which files it added, so it will not replace them.
+It never changes or deletes the comic itself. If you delete `DATA_DIR`, the app no longer knows which files it added, so it asks before it replaces them.
 
 ### Settings of a series
 

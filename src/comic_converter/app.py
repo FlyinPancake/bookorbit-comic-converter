@@ -53,6 +53,11 @@ class NewLibraryJobs(BaseModel):
     add_when_done: bool
 
 
+class Replacement(BaseModel):
+    # Files that this app did not add, which the user agreed to delete.
+    confirmed: Annotated[list[int], Field(max_length=100)] = []
+
+
 def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None) -> FastAPI:
     data_dir = data_dir or Path(os.environ.get("DATA_DIR", "data"))
     worker_count = int(os.environ.get("PREVIEW_WORKERS", min(4, os.cpu_count() or 1)))
@@ -282,9 +287,13 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     def cancel_job(job_id: int):
         return jobs().cancel(job_id)
 
+    @app.get("/api/jobs/{job_id}/other-files")
+    def other_files(job_id: int):
+        return jobs().other_kobo_files(job_id)
+
     @app.post("/api/jobs/{job_id}/upload")
-    def upload_job(job_id: int):
-        return jobs().upload(job_id)
+    def upload_job(job_id: int, replacement: Replacement | None = None):
+        return jobs().upload(job_id, replacement.confirmed if replacement else ())
 
     @app.delete("/api/jobs/{job_id}", status_code=204)
     def remove_job(job_id: int):

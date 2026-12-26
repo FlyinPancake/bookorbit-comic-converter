@@ -1203,6 +1203,9 @@ summary small {
 .actions button {
   min-height: 48px;
 }
+p + .actions {
+  margin-top: 18px;
+}
 .jobs .primary:hover:not(:disabled)::before {
   background: var(--accent);
 }

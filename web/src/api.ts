@@ -120,7 +120,7 @@ export interface Job {
   upload_error: string | null;
   add_when_done: boolean;
   uploaded_bytes: number;
-  /** Whether the upload replaced an earlier KEPUB. */
+  /** Whether the upload replaced an earlier KEPUB or EPUB. */
   replaced: boolean;
   /** The pages where the crop may cut something off. */
   to_check: number[];
@@ -216,8 +216,19 @@ export const addJob = (comic_id: string, settings: Settings) =>
 export const cancelJob = (id: number) =>
   request<Job>(`/api/jobs/${id}/cancel`, { method: "POST" });
 
-export const uploadJob = (id: number) =>
-  request<Job>(`/api/jobs/${id}/upload`, { method: "POST" });
+export interface OtherFile {
+  id: number;
+  name: string;
+  bytes: number;
+}
+
+/** The KEPUBs and EPUBs of the job's book that this app did not add. */
+export const getOtherFiles = (id: number) =>
+  request<OtherFile[]>(`/api/jobs/${id}/other-files`);
+
+/** `confirmed` are the ids of other files that the user agreed to delete. */
+export const uploadJob = (id: number, confirmed: number[]) =>
+  request<Job>(`/api/jobs/${id}/upload`, json({ confirmed }));
 
 export const removeJob = (id: number) =>
   request<void>(`/api/jobs/${id}`, { method: "DELETE" });

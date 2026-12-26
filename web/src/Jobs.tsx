@@ -18,6 +18,7 @@ import {
 import { ConvertSeries } from "./ConvertSeries";
 import { Dialog } from "./Dialog";
 import { Done, Problem } from "./icons";
+import { ReplaceOther } from "./ReplaceOther";
 
 export const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
@@ -33,7 +34,8 @@ export interface JobList {
   convertBooks: (books: number[], addWhenDone: boolean) => Promise<void>;
   cancel: (job: Job) => Promise<void>;
   remove: (job: Job) => Promise<void>;
-  upload: (job: Job) => Promise<void>;
+  /** `confirmed` are the ids of files that this app did not add and that the user agreed to delete. */
+  upload: (job: Job, confirmed?: number[]) => Promise<void>;
 }
 
 /** The queue, newest first. It is fetched again every second while something is converting or uploading. */
@@ -83,7 +85,7 @@ export function useJobs(
     convertBooks: (books, addWhenDone) => run(convertBooks(books, addWhenDone)),
     cancel: (job) => run(cancelJob(job.id)),
     remove: (job) => run(removeJob(job.id)),
-    upload: (job) => run(uploadJob(job.id)),
+    upload: (job, confirmed = []) => run(uploadJob(job.id, confirmed)),
   };
 }
 
@@ -276,7 +278,7 @@ function JobStatus({ job, list }: { job: Job; list: JobList }) {
       {job.upload === "done" && (
         <p>
           <Done />
-          <span>{job.replaced ? "Replaced the KEPUB in BookOrbit" : "Added to BookOrbit"}</span>
+          <span>{job.replaced ? "Replaced the old file in BookOrbit" : "Added to BookOrbit"}</span>
         </p>
       )}
       {job.replaced && (
@@ -312,21 +314,15 @@ function AddButton({
   primary?: boolean;
 }) {
   const existing = list.existing(job);
-  if (existing === "foreign") {
+  if (existing === "not allowed" || (existing === "foreign" && !list.canReplace)) {
     return (
       <small>
-        BookOrbit already has a file for the Kobo that this app did not add. Delete that file in
-        BookOrbit if you want to add this one.
+        This app cannot replace the file that BookOrbit already has, because its API key may not
+        delete files.
       </small>
     );
   }
-  if (existing === "not allowed") {
-    return (
-      <small>
-        This app cannot replace the KEPUB in BookOrbit, because its API key may not delete files.
-      </small>
-    );
-  }
+  if (existing === "foreign") return <ReplaceOther job={job} list={list} />;
   const replaces = existing === "replaceable";
   return (
     <>

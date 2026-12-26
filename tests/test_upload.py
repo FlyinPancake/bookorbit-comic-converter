@@ -54,8 +54,9 @@ def connected(data, server):
         yield client
 
 
-def upload(client, job_id):
-    response = client.post(f"/api/jobs/{job_id}/upload")
+def upload(client, job_id, confirmed=()):
+    body = {"confirmed": list(confirmed)} if confirmed else None
+    response = client.post(f"/api/jobs/{job_id}/upload", json=body)
     assert response.status_code == 200, response.text
     deadline = time.monotonic() + 10
     while (job := get(client, job_id))["upload"] == "running" and time.monotonic() < deadline:
@@ -84,6 +85,68 @@ def test_never_replaces_a_file_that_the_app_did_not_add(connected, server, data,
     job = upload(connected, data[1][1])
     assert job["upload"] == "failed" and "this app did not add" in job["upload_error"]
     assert (server.received, server.files(2)) == ([], before)
+
+
+@pytest.mark.parametrize("kind", ["kepub", "epub"])
+@pytest.mark.parametrize("same_size", [True, False])
+def test_replaces_another_file_once_it_is_confirmed(connected, server, data, kind, same_size):
+    job_id = data[1][1]
+    other = server.files(2)[0]
+    other["format"] = kind
+    if same_size:
+        other["sizeBytes"] = get(connected, job_id)["bytes"]
+    listed = connected.get(f"/api/jobs/{job_id}/other-files").json()
+    assert listed == [{"id": 20, "name": f"File.{kind}", "bytes": other["sizeBytes"]}]
+    job = upload(connected, job_id, [20])
+    assert (job["upload"], job["replaced"], job["upload_error"]) == ("done", True, None)
+    assert [(file["id"], file["format"]) for file in server.files(2)] == [
+        (21, "cbr"),
+        (900, "kepub"),
+    ]
+    written = [r for r in server.requests if r.startswith("DELETE") or r.endswith("/files")]
+    assert written == ["POST /books/2/files", "DELETE /books/files/20"]
+    # From now on it is a file of this app.
+    assert connected.get(f"/api/jobs/{job_id}/other-files").json() == []
+
+
+def test_a_file_that_appeared_after_the_confirmation_is_kept(connected, server, data):
+    server.files(2).append({"id": 25, "format": "epub", "sizeBytes": 7})
+    before = [*server.files(2)]
+    job = upload(connected, data[1][1], [20])
+    assert job["upload"] == "failed" and "an EPUB that this app did not add" in job["upload_error"]
+    assert (server.received, server.files(2)) == ([], before)
+
+
+def test_a_confirmation_never_covers_the_comic_or_another_book(connected, server, data):
+    others = [*server.files(1)]
+    job = upload(connected, data[1][1], [20, 21, 10])
+    assert job["upload"] == "done"
+    assert [file["id"] for file in server.files(2)] == [21, 900]
+    assert server.files(1) == others
+
+
+def test_a_confirmed_file_also_needs_a_key_that_may_delete(connected, server, data):
+    server.permissions.remove("library_delete_books")
+    job = upload(connected, data[1][1], [20])
+    assert job["upload"] == "failed" and "may not delete files" in job["upload_error"]
+    assert server.received == []
+
+
+def test_a_confirmed_file_that_could_not_be_deleted_needs_a_new_confirmation(
+    connected, server, data
+):
+    job_id = data[1][1]
+    delete = server.delete
+    server.delete = lambda _: httpx.Response(500)
+    job = upload(connected, job_id, [20])
+    assert job["upload"] == "failed" and "old one could not be deleted" in job["upload_error"]
+    server.delete = delete
+    assert "this app did not add" in upload(connected, job_id)["upload_error"]
+    listed = connected.get(f"/api/jobs/{job_id}/other-files").json()
+    assert [file["id"] for file in listed] == [20]
+    assert upload(connected, job_id, [20])["replaced"] is True
+    assert [file["id"] for file in server.files(2)] == [21, 900]
+    assert len(server.received) == 1
 
 
 def again(client, job_id):

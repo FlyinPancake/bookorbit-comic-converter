@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterable
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
@@ -242,8 +243,21 @@ class JobQueue:
                 raise JobConflict("This conversion has no file to download.")
             return self.root / str(job_id) / "book.epub", Path(row["name"]).stem
 
-    def upload(self, job_id: int) -> dict:
-        """Starts adding a finished file to its book. `list` shows how it goes."""
+    def other_kobo_files(self, job_id: int) -> list[dict]:
+        """The files that `upload` only replaces if the user confirms it."""
+        if not self._bookorbit:
+            raise NotFound("BookOrbit is not set up.")
+        with self._changed:
+            book_id = self._row(job_id)["book_id"]
+        if book_id is None:
+            raise JobConflict("This comic was not opened from BookOrbit.")
+        return self._bookorbit.other_kobo_files(book_id, self.added.of_book(book_id))
+
+    def upload(self, job_id: int, confirmed: Iterable[int] = ()) -> dict:
+        """Starts adding a finished file to its book. `list` shows how it goes.
+
+        `confirmed` are files that this app did not add, and that the user agreed to delete.
+        """
         if not self._bookorbit:
             raise NotFound("BookOrbit is not set up.")
         with self._changed:
@@ -259,13 +273,13 @@ class JobQueue:
             # A daemon, so that a server that never answers cannot keep the app from stopping.
             threading.Thread(
                 target=self._upload,
-                args=(row, path, stem),
+                args=(row, path, stem, set(confirmed)),
                 name=f"upload-{job_id}",
                 daemon=True,
             ).start()
             return self._describe(self._row(job_id))
 
-    def _upload(self, job: sqlite3.Row, path: Path, stem: str) -> None:
+    def _upload(self, job: sqlite3.Row, path: Path, stem: str, confirmed: set[int]) -> None:
         job_id, book_id = job["id"], job["book_id"]
 
         def on_read(size: int) -> None:
@@ -290,7 +304,7 @@ class JobQueue:
                 with _Upload(path, on_read) as file:
                     added = self.added.of_book(book_id)
                     replaced = self._bookorbit.add_kepub(
-                        book_id, stem, file, added, job["upload_file_id"], on_added
+                        book_id, stem, file, added, confirmed, job["upload_file_id"], on_added
                     )
             except BookOrbitError as problem:
                 error = str(problem)

@@ -35,7 +35,7 @@ The app uses the API for everything and does not mount the comics folder. BookOr
 2. Download a source file into a local cache with a size limit.
 3. Upload the result to the same book.
 
-The key needs read and write access, the download and upload permissions, and access to the listed libraries only. Its owner needs editor access to them. Replacing an earlier conversion also needs the delete permission. The app only deletes file ids that it recorded as its own uploads, never an original. The table `added_files` holds them with their settings, because old jobs are removed.
+The key needs read and write access, the download and upload permissions, and access to the listed libraries only. Its owner needs editor access to them. Replacing an earlier conversion also needs the delete permission. The app deletes file ids that it recorded as its own uploads. It deletes another KEPUB or EPUB only if the user confirmed that file's id, and it never deletes an original. The table `added_files` holds them with their settings, because old jobs are removed.
 
 All BookOrbit calls live in one module, because an update may change the API.
 

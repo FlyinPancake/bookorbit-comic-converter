@@ -25,7 +25,8 @@ export function Dialog({
       ref={dialog}
       className={className}
       closedby="any"
-      onClose={onClose}
+      // React also reports the closing of a dialog that was opened from this one.
+      onClose={(event) => event.target === event.currentTarget && onClose()}
       aria-labelledby={id}
     >
       <header>
