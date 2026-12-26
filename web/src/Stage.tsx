@@ -1,0 +1,243 @@
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Comic,
+  type Device,
+  originalUrl,
+  type Output,
+  outputUrl,
+  type Preview,
+} from "./api";
+
+/*
+  Everything is drawn in units of the screen's height, so the original, which is as tall as the
+  screen, and each device stay in proportion. The Libra has a wide edge with the page buttons.
+  Its sizes come from Kobo's published 144.6 × 161 mm body and 7 inch screen.
+*/
+const LIBRA_BODY = { left: 0.055, right: 0.205, y: 0.066 };
+const PLAIN_BODY = { left: 0.07, right: 0.07, y: 0.08 };
+const CAPTION = 52;
+const GAP = 28;
+const SMALLEST = 200;
+// Below this width the page scrolls, so the stage's height does not limit anything. See style.css.
+const NARROW = "(max-width: 800px)";
+
+const isLibra = (device: Device) => device.id === "KoL" || device.id === "KoLC";
+
+interface Zoomed {
+  url: string;
+  label: string;
+}
+
+export function Stage({
+  comic,
+  page,
+  device,
+  preview,
+  error,
+  busy,
+  rightToLeft,
+}: {
+  comic: Comic;
+  page: number;
+  device: Device;
+  preview?: Preview;
+  error?: string;
+  busy: boolean;
+  rightToLeft: boolean;
+}) {
+  const stage = useRef<HTMLElement>(null);
+  const [area, setArea] = useState({ width: 900, height: 600 });
+  const [zoomed, setZoomed] = useState<Zoomed>();
+
+  useLayoutEffect(() => {
+    const element = stage.current!;
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(element);
+      setArea({
+        width: element.clientWidth - 2 * parseFloat(style.paddingLeft),
+        height: matchMedia(NARROW).matches
+          ? Infinity
+          : element.clientHeight - 2 * parseFloat(style.paddingTop),
+      });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const source = comic.pages[page - 1]!;
+  const body = isLibra(device) ? LIBRA_BODY : PLAIN_BODY;
+  const deviceWidth = device.width / device.height + body.left + body.right;
+  const deviceHeight = 1 + 2 * body.y;
+  const originalWidth = source.damaged ? 0.65 : source.width / source.height;
+  const devices = preview?.outputs.length ?? 1;
+  const { size, stacked } = fit(area, originalWidth, deviceWidth, deviceHeight, devices);
+
+  const crop = preview?.crop;
+  const original = originalUrl(comic.id, page);
+
+  return (
+    <main
+      ref={stage}
+      className="stage"
+      style={{ "--size": `${size}px`, "--gap": `${GAP}px` } as CSSProperties}
+      aria-busy={busy}
+    >
+      <div className={stacked ? "sheets stacked" : "sheets"}>
+        <figure style={{ width: originalWidth * size }}>
+          <div className="original" style={{ height: size }}>
+            {source.damaged ? (
+              <p className="problem">This page is damaged, so KCC cannot convert the comic.</p>
+            ) : (
+              <button
+                type="button"
+                className="enlarge"
+                aria-label={`Enlarge original page ${page}`}
+                onClick={() => setZoomed({ url: original, label: `Original page ${page}` })}
+              >
+                <img key={original} src={original} alt={`Original page ${page}`} />
+                {crop && (
+                  <span
+                    className="crop"
+                    style={{
+                      left: `${(crop.left / source.width) * 100}%`,
+                      top: `${(crop.top / source.height) * 100}%`,
+                      width: `${((crop.right - crop.left) / source.width) * 100}%`,
+                      height: `${((crop.bottom - crop.top) / source.height) * 100}%`,
+                    }}
+                  />
+                )}
+              </button>
+            )}
+          </div>
+          <figcaption>
+            <strong>Original page {page}</strong>
+            <span>
+              {source.damaged
+                ? "Cannot be read"
+                : `${source.width} × ${source.height}${crop ? ", shaded area is cropped" : ""}`}
+            </span>
+          </figcaption>
+        </figure>
+
+        <div className="devices">
+          {(preview?.outputs ?? [undefined]).map((output, index) => {
+            const url = preview && output && outputUrl(comic.id, preview, index);
+            const label = output ? partLabel(output, rightToLeft) : "On your Kobo";
+            return (
+              <figure key={index} style={{ width: deviceWidth * size }}>
+                <div
+                  className="device"
+                  style={{
+                    height: deviceHeight * size,
+                    padding: `${body.y * size}px ${body.right * size}px ${body.y * size}px ${body.left * size}px`,
+                  }}
+                >
+                  <div
+                    className="screen"
+                    data-stale={busy || undefined}
+                    data-black={output?.black_background || undefined}
+                  >
+                    {output && url && (
+                      <button
+                        type="button"
+                        className="enlarge"
+                        aria-label={`Enlarge converted page: ${label}`}
+                        onClick={() => setZoomed({ url, label })}
+                      >
+                        <img src={url} alt={`Converted page ${page}, ${label}`} />
+                      </button>
+                    )}
+                    {error && !source.damaged && <p className="problem">{error}</p>}
+                  </div>
+                  {isLibra(device) && (
+                    <div className="page-buttons" style={{ width: body.right * size }}>
+                      <span />
+                      <span />
+                    </div>
+                  )}
+                </div>
+                <figcaption>
+                  <strong>{label}</strong>
+                  <span>{output ? describe(output, device) : busy ? "Converting…" : ""}</span>
+                </figcaption>
+              </figure>
+            );
+          })}
+        </div>
+      </div>
+      {zoomed && <Zoom {...zoomed} onClose={() => setZoomed(undefined)} />}
+    </main>
+  );
+}
+
+/** Finds the largest screen height at which everything fits, in one row or with the original on top. */
+function fit(
+  area: { width: number; height: number },
+  original: number,
+  device: number,
+  deviceHeight: number,
+  devices: number,
+) {
+  const alone = area.width / Math.max(original, device);
+  if (area.height === Infinity) return { size: Math.floor(Math.min(alone, 520)), stacked: true };
+  const row = Math.min(
+    (area.width - GAP * devices) / (original + device * devices),
+    (area.height - CAPTION) / deviceHeight,
+  );
+  const stack = Math.min(
+    (area.width - GAP * (devices - 1)) / Math.max(original, device * devices),
+    (area.height - 2 * CAPTION - GAP) / (1 + deviceHeight),
+  );
+  const best = Math.max(row, stack);
+  if (best >= SMALLEST) return { size: Math.floor(best), stacked: stack > row };
+  // Too small to judge, so let the stage scroll down instead.
+  return { size: Math.floor(Math.min(alone, SMALLEST)), stacked: true };
+}
+
+function partLabel(output: Output, rightToLeft: boolean) {
+  switch (output.part) {
+    case "whole":
+      return "On your Kobo";
+    case "first_half":
+      return rightToLeft ? "First, the right half" : "First, the left half";
+    case "second_half":
+      return rightToLeft ? "Then the left half" : "Then the right half";
+    case "rotated":
+      return "Rotated, turn your Kobo";
+  }
+}
+
+function describe(output: Output, device: Device) {
+  const scale = Math.min(device.width / output.width, device.height / output.height);
+  const filled = (output.width * output.height * scale ** 2) / (device.width * device.height);
+  const colour = output.colour ? "colour" : "greyscale";
+  const size = `${output.width} × ${output.height}, ${colour}, ${Math.round(output.bytes / 1024)} KB`;
+  return `Fills ${Math.round(filled * 100)}% of the screen\n${size}`;
+}
+
+function Zoom({ url, label, onClose }: Zoomed & { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [width, setWidth] = useState<number>();
+
+  useLayoutEffect(() => dialog.current!.showModal(), []);
+
+  return (
+    <dialog ref={dialog} className="zoom" onClose={onClose} aria-label={label}>
+      <header>
+        <strong>{label}</strong>
+        <span>One image pixel per screen pixel</span>
+        <button type="button" onClick={() => dialog.current!.close()}>
+          Close
+        </button>
+      </header>
+      <div tabIndex={0}>
+        <img
+          src={url}
+          alt={label}
+          style={{ width }}
+          onLoad={(event) => setWidth(event.currentTarget.naturalWidth / devicePixelRatio)}
+        />
+      </div>
+    </dialog>
+  );
+}

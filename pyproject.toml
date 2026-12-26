@@ -1,0 +1,45 @@
+[project]
+name = "bookorbit-comic-converter"
+version = "0.1.0"
+readme = "README.md"
+description = "Preview and tune comic conversions for a Kobo before adding them to BookOrbit"
+requires-python = ">=3.14"
+dependencies = [
+  "fastapi>=0.168",
+  "kindlecomicconverter",
+  "pydantic>=2.14",
+  "uvicorn>=0.58",
+]
+
+[project.scripts]
+comic-converter = "comic_converter.app:main"
+
+[dependency-groups]
+dev = ["httpx>=0.29", "pytest>=9.2", "ruff>=0.17"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "comic_converter"
+
+[tool.uv]
+# KCC lists its desktop GUI as a requirement. Nothing here imports it.
+override-dependencies = ["PySide6; sys_platform == 'never'"]
+
+# The preview calls KCC functions that are not a public API. Run the tests after changing this:
+# they compare the previews with a full conversion.
+# This commit is 21 after v13.0.4, which still imports the GUI toolkit in its command line code.
+# Move to a release tag once one includes https://github.com/ciromattia/kcc/pull/1546.
+[tool.uv.sources]
+kindlecomicconverter = { git = "https://github.com/ciromattia/kcc.git", rev = "3b971abe3ee29825cc4a2f17ac4e1d70f51e56bc" }
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

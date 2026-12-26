@@ -1,0 +1,32 @@
+[tools]
+bun = "latest"
+uv = "latest"
+
+[tasks.setup]
+description = "Install the Python and UI dependencies"
+run = ["uv sync --locked", "bun install --cwd web --frozen-lockfile"]
+
+[tasks."dev:api"]
+description = "Run the API on port 8000 and reload it on changes"
+run = "uv run uvicorn comic_converter.app:create_app --factory --reload --reload-dir src --port 8000"
+
+[tasks."dev:ui"]
+description = "Run the UI on port 5174 with hot reload"
+run = "bun run --cwd web dev"
+
+[tasks.dev]
+description = "Run the API and the UI, then open http://127.0.0.1:5174"
+depends = ["dev:api", "dev:ui"]
+
+[tasks.build]
+description = "Build the UI into web/dist"
+run = "bun run --cwd web build"
+
+[tasks.start]
+description = "Build the UI and serve everything on http://127.0.0.1:8000"
+depends = ["build"]
+run = "uv run comic-converter"
+
+[tasks.check]
+description = "Lint, type-check and test"
+run = ["uv run ruff check", "uv run ruff format --check", "bun run --cwd web check", "uv run pytest"]

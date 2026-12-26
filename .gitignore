@@ -1,0 +1,9 @@
+/.venv/
+/data/
+/web/node_modules/
+/web/dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+/mise.local.toml
+.DS_Store

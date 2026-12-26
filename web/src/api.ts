@@ -1,0 +1,112 @@
+export interface Device {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+}
+
+export interface Settings {
+  device: string;
+  right_to_left: boolean;
+  spreads: "split" | "rotate" | "both";
+  crop: "off" | "margins" | "margins_and_numbers";
+  crop_strength: number;
+  colour: boolean;
+  reduce_rainbow: boolean;
+  gamma: number;
+  contrast: "off" | "greyscale" | "all";
+  size: "shrink" | "enlarge" | "stretch";
+  background: "auto" | "white" | "black";
+  jpeg_quality: number;
+}
+
+export interface Options {
+  devices: Device[];
+  defaults: Settings;
+}
+
+export interface Page {
+  width: number;
+  height: number;
+  damaged: boolean;
+}
+
+export interface Comic {
+  id: string;
+  name: string;
+  series: string | null;
+  number: string | null;
+  right_to_left: boolean;
+  pages: Page[];
+}
+
+export interface Output {
+  part: "whole" | "first_half" | "second_half" | "rotated";
+  width: number;
+  height: number;
+  bytes: number;
+  colour: boolean;
+  black_background: boolean;
+}
+
+export interface Crop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface Preview {
+  key: string;
+  outputs: Output[];
+  crop: Crop | null;
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error("The converter is not responding. Check that it is running.");
+  }
+  if (response.ok) return response.json();
+  const body = await response.json().catch(() => null);
+  throw new Error(
+    typeof body?.detail === "string"
+      ? body.detail
+      : `The converter returned error ${response.status}.`,
+  );
+}
+
+export const getOptions = () => request<Options>("/api/options");
+
+export const getComic = (id: string) => request<Comic>(`/api/comics/${id}`);
+
+export const openComic = (file: File) =>
+  request<Comic>(`/api/comics?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    body: file,
+  });
+
+export const getPreview = (
+  comic: string,
+  page: number,
+  settings: Settings,
+  signal: AbortSignal,
+) =>
+  request<Preview>(`/api/comics/${comic}/pages/${page}/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+    signal,
+  });
+
+export const originalUrl = (comic: string, page: number) =>
+  `/api/comics/${comic}/pages/${page}/original`;
+
+export const thumbnailUrl = (comic: string, page: number) =>
+  `/api/comics/${comic}/pages/${page}/thumbnail`;
+
+export const outputUrl = (comic: string, preview: Preview, index: number) =>
+  `/api/comics/${comic}/previews/${preview.key}/${index}`;
