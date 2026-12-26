@@ -363,10 +363,15 @@ class JobQueue:
 
     def _clean(self, job_id: int) -> None:
         folder = self.root / str(job_id)
+        row = self._db.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            # It was cancelled and removed while the conversion was still stopping.
+            shutil.rmtree(folder, ignore_errors=True)
+            return
         shutil.rmtree(folder / "temp", ignore_errors=True)
         for source in folder.glob("source.*"):
             source.unlink()
-        if self._row(job_id)["status"] != "done":
+        if row["status"] != "done":
             (folder / "book.epub").unlink(missing_ok=True)
 
     def _remove_old(self) -> None:
