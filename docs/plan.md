@@ -22,7 +22,7 @@ Checked on 2026-12-26 against KCC commit `3b971ab`, the BookOrbit main branch, a
 | --- | --- |
 | Can KCC process one page the same way it does in a full conversion? | Yes. For CBZ and RAR files, every page was byte-identical to the full conversion with five sets of settings. `tests/test_parity.py` checks this. The pages were synthetic. |
 | Is it fast enough to adjust settings live? | One page took 0.24 to 0.46 s and a spread took 1.14 s on the 32-thread desktop. The server has not been measured. |
-| Does KCC run without its desktop GUI? | The 13.0.4 release does not, because its command line code imports PySide6. Main dropped that on purpose ([#1546](https://github.com/ciromattia/kcc/pull/1546)), so the app pins commit `3b971ab` until a release includes it. KCC also needs `7z`, `bsdtar` or `unrar` for archives. |
+| Does KCC run without its desktop GUI? | The 13.0.4 release does not, because its command line code imports PySide6. Main dropped that on purpose ([#1546](https://github.com/ciromattia/kcc/pull/1546)), so the app pins commit `3b971ab` until a release includes it. KCC also needs the `7z` command. |
 | Can the app talk to BookOrbit without a password? | Yes, with an API key that can be limited to one library. |
 | Can a converted file join an existing book? | Yes, with `POST /api/v1/books/:id/files`, but only in a `book_per_folder` library. BookOrbit rejects the call in a `book_per_file` library. |
 | Which file does Kobo sync send? | The book's primary file. The default priority is EPUB, KEPUB, PDF, CBZ, CBR, so an added KEPUB becomes primary unless the library's order was changed. |
@@ -65,6 +65,8 @@ Settings are saved per series, with a library default and an optional override p
 
 KCC keeps its options in a module-level global, so each conversion runs in its own process, one book at a time. It also starts by deleting every `KCC-*` folder in the temp folder, so each conversion needs its own `TMPDIR`. Previews use a separate small process pool, so a running conversion does not block them.
 
+KCC leaves a coloured first page uncropped, and with chapter folders it takes the first page of whichever folder the file system lists first. The app sorts the folders, so it is always the first page of the first chapter, as in the preview.
+
 SQLite stores settings and jobs. A job records the source file hash, the settings, the KCC version and the uploaded file id. A book is outdated when its source hash or settings no longer match its last job.
 
 ### Stack
@@ -90,7 +92,7 @@ Open a local CBZ or CBR, change settings, and compare pages.
 
 Done when: previews match the full conversion for both formats, and a setting change shows up within about a second on the server.
 
-### 2. Conversion
+### 2. Conversion (built, not yet read on the Kobo)
 
 Add the job queue, progress, cancelling, and a download of the finished file.
 
@@ -114,7 +116,6 @@ Build the image, add the homelab stack, and set the cache and job limits.
 
 ## Risks
 
-- **First page of a comic with chapter folders.** KCC does not crop the first page when it has colour. With chapter folders, it takes the first page of whichever folder the file system lists first. The preview assumes the first page of the first chapter, so one page can differ in crop. Conversion (milestone 2) should sort the folders to remove the difference.
 - **API changes.** Test the BookOrbit module against each new version before updating the server.
 - **Memory on upload.** BookOrbit writes uploads to `/tmp` first, and the homelab stack mounts that as tmpfs. A large file uses that much RAM for a moment.
 - **Reconversion.** The new file should be uploaded before the old one is deleted, so the book is never without a KEPUB. Check that BookOrbit then picks the new file and sends it to the Kobo again.

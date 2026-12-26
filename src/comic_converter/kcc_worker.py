@@ -56,10 +56,7 @@ def extract(source: str, pages_dir: str) -> dict:
 
     try:
         images = Path(work_dir, "OEBPS", "Images")
-        # An archive can hold links that point outside it.
-        for path in images.rglob("*"):
-            if path.is_symlink():
-                path.unlink()
+        remove_links(images)
         info = _read_comic_info(images / "ComicInfo.xml")
         try:
             comic2ebook.removeNonImages(str(images))
@@ -80,6 +77,13 @@ def extract(source: str, pages_dir: str) -> dict:
     if not pages:
         raise ComicError("There are no images in this file.")
     return {"pages": pages, **info}
+
+
+def remove_links(folder: Path) -> None:
+    """An archive can hold links that point outside it."""
+    for path in folder.rglob("*"):
+        if path.is_symlink():
+            path.unlink()
 
 
 def _measure(path: Path) -> dict:
@@ -105,9 +109,7 @@ def _read_comic_info(path: Path) -> dict:
 def render_preview(page: str, is_first: bool, settings: ConversionSettings, out_dir: str) -> dict:
     """Converts one page. The files in `out_dir` have the bytes a full conversion would give them.
 
-    KCC treats the first page as a cover and does not crop it when it has colour. In a comic with
-    chapter folders, KCC takes the first page of whichever folder the file system lists first, so
-    there the uncropped page can be another chapter's first page.
+    KCC treats the first page as a cover and does not crop it when it has colour.
     """
     options = kcc_options(settings)
     source = Path(page)

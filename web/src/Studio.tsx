@@ -7,6 +7,7 @@ import {
   type Settings,
 } from "./api";
 import { Filmstrip } from "./Filmstrip";
+import { ConvertBar, type JobList, JobsButton } from "./Jobs";
 import { SettingsPanel } from "./SettingsPanel";
 import { Stage } from "./Stage";
 import { useStored } from "./storage";
@@ -16,10 +17,12 @@ const TYPING = "input:not([type=radio], [type=checkbox]), select, textarea, dial
 export function Studio({
   comic,
   options,
+  jobs,
   onOpenAnother,
 }: {
   comic: Comic;
   options: Options;
+  jobs: JobList;
   onOpenAnother: () => void;
 }) {
   const defaults = useMemo(
@@ -62,6 +65,7 @@ export function Studio({
     <div className="studio">
       <header>
         <h1 title={comic.name}>{title}</h1>
+        <JobsButton list={jobs} />
         <button type="button" onClick={onOpenAnother}>
           Open another comic
         </button>
@@ -91,7 +95,9 @@ export function Studio({
           !!preview?.outputs.some((output) => output.part === "rotated")
         }
         onChange={(change) => setSettings((current) => ({ ...current, ...change }))}
-      />
+      >
+        <ConvertBar comic={comic} settings={settings} list={jobs} />
+      </SettingsPanel>
     </div>
   );
 }

@@ -9,18 +9,21 @@ export function SettingsPanel({
   devices,
   rotatedAnyway,
   onChange,
+  children,
 }: {
   settings: Settings;
   defaults: Settings;
   devices: Device[];
   rotatedAnyway: boolean;
   onChange: Change;
+  children: ReactNode;
 }) {
   const changed = (Object.keys(defaults) as (keyof Settings)[]).some(
     (key) => settings[key] !== defaults[key],
   );
   return (
     <aside className="settings" aria-label="Conversion settings">
+      <div className="controls">
       <Choice
         label="Reading direction"
         value={settings.right_to_left ? "rtl" : "ltr"}
@@ -129,6 +132,8 @@ export function SettingsPanel({
       <button type="button" disabled={!changed} onClick={() => onChange(defaults)}>
         Reset settings
       </button>
+      </div>
+      {children}
     </aside>
   );
 }

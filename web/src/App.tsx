@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Comic, getComic, getOptions, openComic, type Options } from "./api";
+import { JobsButton, useJobs } from "./Jobs";
 import { Studio } from "./Studio";
 
 const comicInUrl = () => location.hash.slice(1);
@@ -10,6 +11,7 @@ export function App() {
   const [opening, setOpening] = useState(comicInUrl() ? "the last comic" : "");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
+  const jobs = useJobs(setError);
   const picker = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -65,7 +67,7 @@ export function App() {
         }}
       />
       {comic && options ? (
-        <Studio key={comic.id} comic={comic} options={options} onOpenAnother={pick} />
+        <Studio key={comic.id} comic={comic} options={options} jobs={jobs} onOpenAnother={pick} />
       ) : (
         <main className="welcome">
           {/* A Libra Colour with a page still in blue pencil. In millimetres. */}
@@ -89,6 +91,7 @@ export function App() {
               Open a comic
             </button>
             <p className="quiet">You can also drop a file anywhere on this page.</p>
+            <JobsButton list={jobs} />
           </div>
         </main>
       )}

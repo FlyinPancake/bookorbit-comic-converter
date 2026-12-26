@@ -29,4 +29,4 @@ run = "uv run comic-converter"
 
 [tasks.check]
 description = "Lint, type-check and test"
-run = ["uv run ruff check", "uv run ruff format --check", "bun run --cwd web check", "uv run pytest"]
+run = ["uv run ruff check", "uv run ruff format --check", "bun run --cwd web check", "uv run pytest -n 4"]

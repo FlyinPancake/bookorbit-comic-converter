@@ -62,6 +62,19 @@ export interface Preview {
   crop: Crop | null;
 }
 
+export interface Job {
+  id: number;
+  comic_id: string;
+  name: string;
+  settings: Settings;
+  pages: number;
+  pages_done: number;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  error: string | null;
+  bytes: number | null;
+  finished_at: number | null;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -70,6 +83,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new Error("The converter is not responding. Check that it is running.");
   }
+  if (response.status === 204) return undefined as T;
   if (response.ok) return response.json();
   const body = await response.json().catch(() => null);
   throw new Error(
@@ -96,11 +110,29 @@ export const getPreview = (
   signal: AbortSignal,
 ) =>
   request<Preview>(`/api/comics/${comic}/pages/${page}/preview`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(settings),
+    ...json(settings),
     signal,
   });
+
+const json = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const getJobs = () => request<Job[]>("/api/jobs");
+
+export const addJob = (comic_id: string, settings: Settings) =>
+  request<Job>("/api/jobs", json({ comic_id, settings }));
+
+export const cancelJob = (id: number) =>
+  request<Job>(`/api/jobs/${id}/cancel`, { method: "POST" });
+
+export const removeJob = (id: number) =>
+  request<void>(`/api/jobs/${id}`, { method: "DELETE" });
+
+export const jobFileUrl = (job: Job, extension: "kepub" | "epub") =>
+  `/api/jobs/${job.id}/file?extension=${extension}`;
 
 export const originalUrl = (comic: string, page: number) =>
   `/api/comics/${comic}/pages/${page}/original`;

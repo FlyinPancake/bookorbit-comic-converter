@@ -14,6 +14,7 @@
   --ink-soft: #4a4e53;
   --pencil: #8fd0ea;
   --focus: #0d4f73;
+  --problem: #8c2f0e;
   --body: #2c2e31;
   --key: #3e4145;
   --paper: #f3f3f1;
@@ -46,15 +47,21 @@ select {
   font: inherit;
   color: inherit;
 }
-button {
+button,
+.button {
   padding: 6px 12px;
   border: 0;
   border-radius: 5px;
   background: var(--control);
   cursor: pointer;
 }
-button:hover:not(:disabled) {
+button:hover:not(:disabled),
+.button:hover {
   background: var(--line);
+}
+.button {
+  color: inherit;
+  text-decoration: none;
 }
 button:disabled {
   color: #7b8085;
@@ -99,11 +106,11 @@ small {
   font-size: 1.07rem;
 }
 .welcome .quiet {
-  margin: 12px 0 0;
+  margin: 12px 0;
   font-size: 0.95rem;
 }
 .primary {
-  padding: 11px 20px;
+  padding: 10px 20px;
   background: var(--ink);
   color: white;
   font-weight: 600;
@@ -146,13 +153,13 @@ small {
   grid-area: title;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
   padding: 9px 20px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
 .studio > header h1 {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -340,15 +347,115 @@ figcaption strong {
   grid-area: settings;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 18px 20px 28px;
-  overflow-y: auto;
+  min-height: 0;
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
-.settings > button {
+.controls {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 18px 20px 28px;
+  overflow-y: auto;
+}
+.controls > button {
   align-self: flex-start;
 }
+.convert {
+  display: grid;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+}
+.convert small {
+  margin: 0;
+}
+
+.convert .button {
+  padding: 6px 9px;
+  font-size: 0.9rem;
+}
+
+/* Conversions */
+.job {
+  display: grid;
+  gap: 8px;
+}
+.job[data-status="failed"] p {
+  color: var(--problem);
+}
+.job progress {
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--control);
+}
+.job progress::-webkit-progress-bar {
+  background: var(--control);
+}
+.job progress::-webkit-progress-value {
+  background: var(--focus);
+}
+.job progress::-moz-progress-bar {
+  background: var(--focus);
+}
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.job-actions:empty {
+  display: none;
+}
+.jobs {
+  width: min(560px, calc(100vw - 32px));
+  max-height: 80dvh;
+  padding: 0 20px 20px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+}
+.jobs::backdrop {
+  background: rgb(28 30 33 / 0.6);
+}
+.jobs header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0 10px;
+  background: var(--panel);
+}
+.jobs h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 650;
+}
+.jobs .quiet {
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+.jobs ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.jobs li {
+  display: grid;
+  gap: 4px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.jobs li strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 fieldset {
   min-width: 0;
   margin: 0;

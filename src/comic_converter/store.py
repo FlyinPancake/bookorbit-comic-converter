@@ -104,6 +104,10 @@ class ComicStore:
         except FileNotFoundError as error:
             raise NotFound("This comic is no longer open. Open the file again.") from error
 
+    def source(self, comic_id: str) -> Path:
+        [source] = self._folder(comic_id).glob("source.*")
+        return source
+
     def original(self, comic_id: str, number: int) -> Path:
         page = self._page(comic_id, number)
         if page.suffix.lower() in BROWSER_FORMATS:
