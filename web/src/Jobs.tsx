@@ -3,11 +3,13 @@ import {
   addJob,
   cancelJob,
   type Comic,
+  fileSize,
   getJobs,
   type Job,
   jobFileUrl,
   removeJob,
   type Settings,
+  uploadJob,
 } from "./api";
 
 const isActive = (job: Job) => job.status === "queued" || job.status === "running";
@@ -17,12 +19,13 @@ export interface JobList {
   convert: (comic: Comic, settings: Settings) => Promise<void>;
   cancel: (job: Job) => Promise<void>;
   remove: (job: Job) => Promise<void>;
+  upload: (job: Job) => Promise<void>;
 }
 
-/** The queue, newest first. It is fetched again every second while something is converting. */
+/** The queue, newest first. It is fetched again every second while something is converting or uploading. */
 export function useJobs(onError: (message: string) => void): JobList {
   const [jobs, setJobs] = useState<Job[]>([]);
-  const active = jobs.some(isActive);
+  const active = jobs.some((job) => isActive(job) || job.upload === "running");
 
   const refresh = useCallback(() => getJobs().then(setJobs), []);
 
@@ -51,6 +54,7 @@ export function useJobs(onError: (message: string) => void): JobList {
     convert: (comic, settings) => run(addJob(comic.id, settings)),
     cancel: (job) => run(cancelJob(job.id)),
     remove: (job) => run(removeJob(job.id)),
+    upload: (job) => run(uploadJob(job.id)),
   };
 }
 
@@ -156,7 +160,26 @@ function JobStatus({
       {job.status === "running" && (
         <progress value={job.pages_done} max={job.pages} aria-label={`Converting ${job.name}`} />
       )}
+      {job.upload === "running" && (
+        <>
+          <p>
+            Adding to BookOrbit, {fileSize(job.uploaded_bytes)} of {fileSize(job.bytes!)}
+          </p>
+          <progress
+            value={job.uploaded_bytes}
+            max={job.bytes!}
+            aria-label={`Adding ${job.name} to BookOrbit`}
+          />
+        </>
+      )}
+      {job.upload === "failed" && <p className="failure">{job.upload_error}</p>}
+      {job.upload === "done" && <p>Added to BookOrbit</p>}
       <div className="job-actions">
+        {job.status === "done" && job.book_id && !["running", "done"].includes(job.upload ?? "") && (
+          <button type="button" onClick={() => list.upload(job)}>
+            {job.upload === "failed" ? "Try adding again" : "Add to BookOrbit"}
+          </button>
+        )}
         {isActive(job) && (
           <button type="button" onClick={() => list.cancel(job)}>
             Cancel
@@ -172,7 +195,7 @@ function JobStatus({
             </a>
           </>
         )}
-        {removable && !isActive(job) && (
+        {removable && !isActive(job) && job.upload !== "running" && (
           <button type="button" aria-label={`Remove ${job.name}`} onClick={() => list.remove(job)}>
             Remove
           </button>

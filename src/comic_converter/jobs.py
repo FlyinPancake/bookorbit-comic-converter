@@ -1,4 +1,5 @@
-"""The conversion queue. One comic converts at a time, and each finished file waits for download.
+"""The conversion queue. One comic converts at a time. A finished file can then be downloaded, or
+added to the BookOrbit book that the comic came from.
 
 DATA_DIR/converter.db       the jobs
 DATA_DIR/jobs/<id>/
@@ -8,6 +9,7 @@ DATA_DIR/jobs/<id>/
   book.epub                 the result
 """
 
+import io
 import json
 import logging
 import os
@@ -20,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+from .bookorbit import BookOrbit, BookOrbitError
 from .settings import ConversionSettings
 from .store import NotFound
 
@@ -40,17 +43,45 @@ CREATE TABLE IF NOT EXISTS jobs (
   error TEXT,
   bytes INTEGER,
   created_at REAL NOT NULL,
-  finished_at REAL
+  finished_at REAL,
+  book_id INTEGER,
+  upload TEXT CHECK (upload IN ('running', 'done', 'failed')),
+  upload_error TEXT,
+  upload_file_id INTEGER
 )
 """
+# Added after the first version of the table.
+NEW_COLUMNS = {
+    "book_id": "INTEGER",
+    "upload": "TEXT CHECK (upload IN ('running', 'done', 'failed'))",
+    "upload_error": "TEXT",
+    "upload_file_id": "INTEGER",
+}
 
 
 class JobConflict(Exception):
     """The job or comic is not in a state that allows this."""
 
 
+class _Stopped(Exception):
+    pass
+
+
+class _Upload(io.BufferedReader):
+    """An open file that reports how much of it was read, and stops when the app does."""
+
+    def __init__(self, path: Path, on_read):
+        super().__init__(io.FileIO(path))
+        self._on_read = on_read
+
+    def read(self, size=-1):
+        chunk = super().read(size)
+        self._on_read(self.tell())
+        return chunk
+
+
 class JobQueue:
-    def __init__(self, data_dir: Path, processes: int):
+    def __init__(self, data_dir: Path, processes: int, bookorbit: BookOrbit | None = None):
         self.root = data_dir.resolve() / "jobs"
         self.root.mkdir(parents=True, exist_ok=True)
         self._processes = processes
@@ -59,13 +90,24 @@ class JobQueue:
         self._closing = False
         self._process: subprocess.Popen | None = None
         self._pages_done = 0
+        self._bookorbit = bookorbit
+        self._upload_turn = threading.Lock()
+        self._uploaded: dict[int, int] = {}
         self._db = sqlite3.connect(
             data_dir / "converter.db", check_same_thread=False, autocommit=True
         )
         self._db.row_factory = sqlite3.Row
         self._db.execute(SCHEMA)
+        columns = {row["name"] for row in self._db.execute("PRAGMA table_info(jobs)")}
+        for name, kind in NEW_COLUMNS.items():
+            if name not in columns:
+                self._db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
         # These were running when the app stopped.
         self._db.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
+        self._db.execute(
+            "UPDATE jobs SET upload = 'failed', upload_error = ? WHERE upload = 'running'",
+            ("The app stopped during the upload. Try again.",),
+        )
         self._thread = threading.Thread(target=self._loop, name="conversions")
         self._thread.start()
 
@@ -88,18 +130,22 @@ class JobQueue:
         if damaged:
             raise JobConflict(f"Page {damaged[0]} is damaged, so KCC cannot convert this comic.")
         # KCC names the book from ComicInfo.xml if it can. Otherwise it would use our file name.
-        title = "" if comic["series"] else Path(comic["name"]).stem
+        book = comic.get("book")
+        name = book["name"] if book else comic["name"]
+        title = "" if comic["series"] else Path(name).stem
         with self._changed:
             job_id = self._db.execute(
-                "INSERT INTO jobs (comic_id, name, title, settings, pages, status, created_at)"
-                " VALUES (?, ?, ?, ?, ?, 'queued', ?)",
+                "INSERT INTO jobs"
+                " (comic_id, name, title, settings, pages, status, created_at, book_id)"
+                " VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)",
                 (
                     comic["id"],
-                    comic["name"],
+                    name,
                     title,
                     settings.model_dump_json(),
                     len(comic["pages"]),
                     time.time(),
+                    book["book_id"] if book else None,
                 ),
             ).lastrowid
             folder = self.root / str(job_id)
@@ -129,8 +175,11 @@ class JobQueue:
 
     def remove(self, job_id: int) -> None:
         with self._changed:
-            if self._row(job_id)["status"] in ("queued", "running"):
+            row = self._row(job_id)
+            if row["status"] in ("queued", "running"):
                 raise JobConflict("Cancel this conversion before you remove it.")
+            if row["upload"] == "running":
+                raise JobConflict("Wait until this file has been added to BookOrbit.")
             self._db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             shutil.rmtree(self.root / str(job_id), ignore_errors=True)
 
@@ -140,6 +189,57 @@ class JobQueue:
             if row["status"] != "done":
                 raise JobConflict("This conversion has no file to download.")
             return self.root / str(job_id) / "book.epub", Path(row["name"]).stem
+
+    def upload(self, job_id: int) -> dict:
+        """Starts adding a finished file to its book. `list` shows how it goes."""
+        if not self._bookorbit:
+            raise NotFound("BookOrbit is not set up.")
+        with self._changed:
+            path, stem = self.file(job_id)
+            row = self._row(job_id)
+            if row["book_id"] is None:
+                raise JobConflict("This comic was not opened from BookOrbit.")
+            if row["upload"] in ("running", "done"):
+                raise JobConflict("This file has already been added to BookOrbit.")
+            self._db.execute(
+                "UPDATE jobs SET upload = 'running', upload_error = NULL WHERE id = ?", (job_id,)
+            )
+            # A daemon, so that a server that never answers cannot keep the app from stopping.
+            threading.Thread(
+                target=self._upload,
+                args=(job_id, row["book_id"], path, f"{stem}.kepub"),
+                name=f"upload-{job_id}",
+                daemon=True,
+            ).start()
+            return self._describe(self._row(job_id))
+
+    def _upload(self, job_id: int, book_id: int, path: Path, name: str) -> None:
+        def on_read(size: int) -> None:
+            if self._closing:
+                raise _Stopped
+            self._uploaded[job_id] = size
+
+        file_id = error = None
+        # One at a time, because BookOrbit may hold each upload in memory until it is complete.
+        with self._upload_turn:
+            try:
+                with _Upload(path, on_read) as file:
+                    file_id = self._bookorbit.add_kepub(book_id, name, file)
+            except BookOrbitError as problem:
+                error = str(problem)
+            except _Stopped:
+                return
+            except Exception:
+                log.exception("Upload of conversion %s failed", job_id)
+                error = "The upload failed. The log has details."
+        with self._changed:
+            self._uploaded.pop(job_id, None)
+            if self._closing:
+                return
+            self._db.execute(
+                "UPDATE jobs SET upload = ?, upload_error = ?, upload_file_id = ? WHERE id = ?",
+                ("failed" if error else "done", error, file_id, job_id),
+            )
 
     def _row(self, job_id: int) -> sqlite3.Row:
         row = self._db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -152,6 +252,7 @@ class JobQueue:
         del job["title"]
         job["settings"] = json.loads(job["settings"])
         job["pages_done"] = self._pages_done if job["status"] == "running" else 0
+        job["uploaded_bytes"] = self._uploaded.get(job["id"], 0)
         return job
 
     def _finish(self, job_id: int, status: str, error: str | None = None, size: int | None = None):
@@ -271,6 +372,7 @@ class JobQueue:
     def _remove_old(self) -> None:
         query = (
             "SELECT id FROM jobs WHERE status NOT IN ('queued', 'running')"
+            " AND upload IS NOT 'running'"
             " ORDER BY finished_at DESC LIMIT -1 OFFSET ?"
         )
         for row in self._db.execute(query, (FINISHED_KEPT,)).fetchall():

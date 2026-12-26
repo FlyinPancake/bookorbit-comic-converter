@@ -91,6 +91,11 @@ export interface Job {
   error: string | null;
   bytes: number | null;
   finished_at: number | null;
+  /** The BookOrbit book this comic came from. */
+  book_id: number | null;
+  upload: "running" | "done" | "failed" | null;
+  upload_error: string | null;
+  uploaded_bytes: number;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -157,11 +162,19 @@ export const addJob = (comic_id: string, settings: Settings) =>
 export const cancelJob = (id: number) =>
   request<Job>(`/api/jobs/${id}/cancel`, { method: "POST" });
 
+export const uploadJob = (id: number) =>
+  request<Job>(`/api/jobs/${id}/upload`, { method: "POST" });
+
 export const removeJob = (id: number) =>
   request<void>(`/api/jobs/${id}`, { method: "DELETE" });
 
 export const jobFileUrl = (job: Job, extension: "kepub" | "epub") =>
   `/api/jobs/${job.id}/file?extension=${extension}`;
+
+export const fileSize = (bytes: number) =>
+  bytes >= 1024 ** 3
+    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+    : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 
 export const originalUrl = (comic: string, page: number) =>
   `/api/comics/${comic}/pages/${page}/original`;

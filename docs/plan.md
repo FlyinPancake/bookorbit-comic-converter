@@ -96,9 +96,13 @@ Add the job queue, progress, cancelling, and a download of the finished file.
 
 Done when: a downloaded file reads correctly on the Kobo, and a broken archive gives a readable error without stopping the queue.
 
-### 3. BookOrbit (browsing built)
+### 3. BookOrbit (built, except replacing a KEPUB)
 
-Browse the library, open a book in the preview, and upload the result. The upload is not built yet.
+Browse the library, open a book in the preview, and upload the result.
+
+The first real upload was checked on 2026-12-26. BookOrbit made the KEPUB the primary file, returned the same bytes on download, and left the CBZ unchanged.
+
+Replacing an earlier KEPUB is not built. The app refuses to add a second one. A key that can delete files would let it replace its own uploads, whose file ids it records in the jobs table.
 
 The BookOrbit server rewrites a CBZ when its metadata changes, which changes the file's hash. So the app downloads that version again, but keeps the settings and pins under the book's id.
 

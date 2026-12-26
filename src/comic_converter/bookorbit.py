@@ -13,6 +13,8 @@ import httpx
 SOURCE_FORMATS = ("cbz", "cbr")
 KOBO_FORMATS = ("kepub", "epub")
 PAGE_SIZE = 200
+# After the last byte arrives, BookOrbit still copies the file from its temp folder to the library.
+UPLOAD_REPLY_SECONDS = 600
 
 
 class BookOrbitError(Exception):
@@ -110,6 +112,45 @@ class BookOrbit:
                 error
             )
 
+    def add_kepub(self, book_id: int, name: str, file: BinaryIO) -> int:
+        """Adds a file to a book and returns its id. The book must not have a KEPUB or EPUB yet."""
+        existing = self._kobo_file(book_id)
+        if existing:
+            # An earlier try may have arrived just before the app stopped or lost the connection.
+            if existing["sizeBytes"] == os.fstat(file.fileno()).st_size:
+                return existing["id"]
+            kind = "a KEPUB" if existing["format"] == "kepub" else "an EPUB"
+            raise BookOrbitError(
+                f"This book already has {kind}. Delete that file in BookOrbit, then try again."
+            )
+        response = None
+        try:
+            response = self._http.post(
+                f"/books/{book_id}/files",
+                files={"file": (name, file, "application/octet-stream")},
+                timeout=httpx.Timeout(60, connect=10, read=UPLOAD_REPLY_SECONDS),
+            )
+        except httpx.HTTPError:
+            pass
+        if response is None or response.status_code in (500, 502, 503, 504):
+            # The file may have arrived even though the answer did not.
+            added = self._kobo_file(book_id)
+            if added:
+                return added["id"]
+        if response is None:
+            raise BookOrbitError("The upload to BookOrbit was interrupted. Try again.")
+        if response.status_code in (400, 409, 413, 507):
+            raise BookOrbitError(_refusal(response))
+        _check(response)
+        try:
+            return response.json()["id"]
+        except (ValueError, KeyError) as error:
+            raise BookOrbitError("BookOrbit gave an answer that this app cannot read.") from error
+
+    def _kobo_file(self, book_id: int) -> dict | None:
+        files = self._json("GET", f"/books/{book_id}")["files"]
+        return next((file for file in files if file["format"] in KOBO_FORMATS), None)
+
     def _json(self, method: str, path: str, **options):
         try:
             return self._request(method, path, **options).json()
@@ -130,12 +171,24 @@ def _check(response: httpx.Response) -> None:
         return
     messages = {
         401: "BookOrbit refused the API key. It may have expired or been revoked.",
-        403: "The API key is missing a permission. It needs library access and book downloads.",
+        403: (
+            "The API key is missing a permission. It needs read and write access to the library, "
+            "and the permissions to download and upload books."
+        ),
         404: "BookOrbit no longer has this book.",
         429: "BookOrbit is limiting requests. Wait a minute and try again.",
     }
     code = response.status_code
     raise BookOrbitError(messages.get(code, f"BookOrbit answered with error {code}."))
+
+
+def _refusal(response: httpx.Response) -> str:
+    """BookOrbit explains why it refuses a file. A proxy in front of it may not."""
+    try:
+        reason = response.json()["message"]
+    except ValueError, KeyError, TypeError:
+        reason = "the file is too large" if response.status_code == 413 else None
+    return f"BookOrbit refused the file: {reason or f'error {response.status_code}'}."
 
 
 def _source_file(files: list[dict]) -> dict | None:

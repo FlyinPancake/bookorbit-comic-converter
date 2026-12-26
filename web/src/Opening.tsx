@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { getDownloaded, type LibraryComic } from "./api";
-import { fileSize } from "./Library";
+import { fileSize, getDownloaded, type LibraryComic } from "./api";
 
 /** Covers the page while a comic opens. A comic from BookOrbit is downloaded first. */
 export function Opening({ name, comic }: { name: string; comic?: LibraryComic }) {

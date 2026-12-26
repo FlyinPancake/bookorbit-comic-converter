@@ -46,7 +46,7 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     async def lifespan(app: FastAPI):
         app.state.workers = Workers(worker_count)
         app.state.store = ComicStore(data_dir, app.state.workers)
-        app.state.jobs = JobQueue(data_dir, convert_count)
+        app.state.jobs = JobQueue(data_dir, convert_count, bookorbit)
         yield
         app.state.jobs.close()
         app.state.workers.close()
@@ -190,6 +190,10 @@ def create_app(data_dir: Path | None = None, bookorbit: BookOrbit | None = None)
     @app.post("/api/jobs/{job_id}/cancel")
     def cancel_job(job_id: int):
         return jobs().cancel(job_id)
+
+    @app.post("/api/jobs/{job_id}/upload")
+    def upload_job(job_id: int):
+        return jobs().upload(job_id)
 
     @app.delete("/api/jobs/{job_id}", status_code=204)
     def remove_job(job_id: int):

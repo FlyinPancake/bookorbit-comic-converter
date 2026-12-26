@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 
 import httpx
 import pytest
@@ -18,6 +19,7 @@ class FakeBookOrbit:
     def __init__(self, comic: bytes):
         self.comic = comic
         self.requests: list[str] = []
+        self.received: list[tuple[int, str, bytes]] = []
         self.failure: int | Exception | None = None
         self.libraries = [
             {"id": 5, "name": "Comics", "organizationMode": "book_per_folder"},
@@ -44,6 +46,16 @@ class FakeBookOrbit:
             ],
         }
 
+    def receive(self, number: int, request: httpx.Request) -> httpx.Response:
+        """A book gets a file. Tests replace this to make an upload go wrong."""
+        head, _, rest = request.content.partition(b"\r\n\r\n")
+        content = rest.rsplit(b"\r\n--", 1)[0]
+        name = re.search(rb'filename="(.*?)"', head)[1].decode()
+        self.received.append((number, name, content))
+        file = {"id": 900, "format": name.rsplit(".")[-1], "sizeBytes": len(content)}
+        next(b for b in self.books if b["id"] == number)["files"].append(file)
+        return httpx.Response(201, json={**file, "role": "primary"})
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == f"Bearer {KEY}"
         path = request.url.path.removeprefix("/api/v1")
@@ -64,6 +76,8 @@ class FakeBookOrbit:
                 return httpx.Response(200, content=self.comic)
             case ["books", _book, "thumbnail"]:
                 return httpx.Response(200, content=b"a cover")
+            case ["books", number, "files"]:
+                return self.receive(int(number), request)
             case ["books", number]:
                 book = next(b for b in self.books if b["id"] == int(number))
                 digest = hashlib.md5(self.comic).hexdigest()

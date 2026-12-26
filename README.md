@@ -2,7 +2,7 @@
 
 Shows how a CBZ or CBR will look on a Kobo Libra Colour after [KCC](https://github.com/ciromattia/kcc) converts it. You change the crop, spread and colour settings, compare each page with the original, and then convert the comic to a KEPUB.
 
-It can list the comics in a [BookOrbit](https://github.com/bookorbit/bookorbit) library and open them from there. It cannot upload yet, so you download the result and add it to the book yourself. See [the plan](docs/plan.md).
+It can open comics from a [BookOrbit](https://github.com/bookorbit/bookorbit) library and add the KEPUB to the same book, so that BookOrbit syncs it to the Kobo. See [the plan](docs/plan.md) for what comes next.
 
 ## Run it
 
@@ -37,6 +37,8 @@ Without these settings, the app only opens files from your computer.
 | `BOOKORBIT_API_KEY` | The API key itself, if you do not use a file |
 | `BOOKORBIT_LIBRARY` | The name of the library to list. Without it, the app lists every library that the key can read and that has one folder per book. |
 
-Limit the API key to the comics library and give it the permission to download books. The browser never receives the key.
+Limit the API key to the comics library, with read and write access and the permissions to download and upload books. The browser never receives the key.
 
-The app only reads from BookOrbit. It was written against version 3.13.0.
+The app changes BookOrbit only when you press "Add to BookOrbit" on a finished conversion. It never changes or deletes a file there. If the book already has a KEPUB or EPUB, the app refuses, so delete that file in BookOrbit first.
+
+It was written against BookOrbit 3.13.0.

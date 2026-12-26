@@ -469,7 +469,8 @@ figcaption strong {
   display: grid;
   gap: 8px;
 }
-.job[data-status="failed"] p {
+.job[data-status="failed"] p,
+.job .failure {
   color: var(--problem);
 }
 .job progress {

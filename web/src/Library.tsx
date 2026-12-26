@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { coverUrl, type Library, type LibraryComic } from "./api";
+import { coverUrl, fileSize, type Library, type LibraryComic } from "./api";
 import { type JobList, JobsButton } from "./Jobs";
 
 export function LibraryPage({
@@ -111,8 +111,3 @@ function Cover({ comic }: { comic: LibraryComic }) {
 
 const startsWith = (title: string, series: string) =>
   title.toLowerCase().startsWith(series.toLowerCase());
-
-export const fileSize = (bytes: number) =>
-  bytes >= 1024 ** 3
-    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
-    : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
