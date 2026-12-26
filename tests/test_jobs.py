@@ -187,3 +187,16 @@ def test_only_recent_results_are_kept(client, comic, monkeypatch):
     while get(client, old) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert [job["id"] for job in client.get("/api/jobs").json()] == [new]
+
+
+def test_an_unexpected_error_stops_the_conversion_it_happened_in(client, long_comic, monkeypatch):
+    started = []
+
+    def no_more_threads(queue, stalled):
+        started.append(psutil.Process(queue._process.pid))
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(jobs_module.JobQueue, "_watch", no_more_threads)
+    job = wait_for(client, add(client, long_comic)["id"], "failed")
+    assert "failed unexpectedly" in job["error"]
+    assert len(started) == 1 and not started[0].is_running()

@@ -416,19 +416,29 @@ class JobQueue:
                     start_new_session=True,
                 )
             stalled = threading.Event()
-            watchdog = self._watch(stalled)
-            for line in process.stdout:
-                watchdog.cancel()
+            watchdog = None
+            try:
                 watchdog = self._watch(stalled)
-                event = json.loads(line)
-                error = event.get("error", error)
-                self._pages_done = event.get("done", self._pages_done)
-            code = process.wait()
-            watchdog.cancel()
-            process.stdin.close()
-            process.stdout.close()
-            with self._changed:
-                self._process = None
+                for line in process.stdout:
+                    watchdog.cancel()
+                    watchdog = self._watch(stalled)
+                    event = json.loads(line)
+                    error = event.get("error", error)
+                    self._pages_done = event.get("done", self._pages_done)
+                code = process.wait()
+            except Exception:
+                # Its files are about to be deleted, so it must not keep running.
+                with self._changed:
+                    self._kill()
+                process.wait()
+                raise
+            finally:
+                if watchdog:
+                    watchdog.cancel()
+                process.stdin.close()
+                process.stdout.close()
+                with self._changed:
+                    self._process = None
 
         if stalled.is_set():
             return "The conversion stopped making progress, possibly because memory ran out.", None
@@ -509,7 +519,7 @@ def _explain(problem: Exception, job_id: int) -> str:
     if isinstance(problem, BrokenProcessPool):
         return "The comic could not be unpacked, possibly because memory ran out."
     log.error("Conversion %s failed", job_id, exc_info=problem)
-    return "The conversion could not be started. The log has details."
+    return "The conversion failed unexpectedly. The log has details."
 
 
 def _link_or_copy(source: Path, target: Path) -> None:
